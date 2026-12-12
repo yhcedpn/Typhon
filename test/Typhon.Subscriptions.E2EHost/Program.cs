@@ -56,6 +56,22 @@ public static class Program
         Directory.CreateDirectory(directory);
         try
         {
+            if (args is ["--check-layouts"])
+            {
+                // Use separate worlds so the live SDK tests always see their original catalog.
+                Serve(Path.Combine(directory, nameof(LayoutChecks.Valid)), port, hz, LayoutChecks.Valid);
+                try
+                {
+                    Serve(Path.Combine(directory, nameof(LayoutChecks.Invalid)), port, hz, LayoutChecks.Invalid);
+                }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("ushort at offset 0", StringComparison.Ordinal))
+                {
+                    Console.WriteLine("Native message layouts verified.");
+                    return 0;
+                }
+                throw new InvalidOperationException("The binder accepted a text with its length after the buffer.");
+            }
+
             Serve(directory, port, hz);
             return 0;
         }
@@ -72,8 +88,9 @@ public static class Program
         }
     }
 
-    private static void Serve(string directory, int port, int hz)
+    private static void Serve(string directory, int port, int hz, Action<SubscriptionsRegistry> check = null)
     {
+        Directory.CreateDirectory(directory);
         var services = new ServiceCollection();
         services
             .AddLogging(cfg => cfg.SetMinimumLevel(LogLevel.Warning))
@@ -118,7 +135,14 @@ public static class Program
         });
 
         Declare(runtime.Subscriptions);
+        check?.Invoke(runtime.Subscriptions);
         runtime.Start();
+        if (check != null)
+        {
+            runtime.Shutdown();
+            return;
+        }
+
         var transport = new TcpSubscriptionTransport(new TcpSubscriptionOptions { Port = port });
         runtime.StartSubscriptionTransport(transport);
         try

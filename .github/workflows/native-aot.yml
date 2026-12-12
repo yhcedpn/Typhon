@@ -51,6 +51,8 @@ jobs:
           dotnet publish test/Typhon.Subscriptions.E2EHost -c Release -r $env:RID -p:TyphonNative=true -p:IlcTreatWarningsAsErrors=true -p:ILLinkTreatWarningsAsErrors=true
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $exe = if ($IsWindows) { 'Typhon.Subscriptions.E2EHost.exe' } else { 'Typhon.Subscriptions.E2EHost' }
+          & "./test/Typhon.Subscriptions.E2EHost/bin/Release/net11.0/$env:RID/publish/$exe" --check-layouts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $output = '' | & "./test/Typhon.Subscriptions.E2EHost/bin/Release/net11.0/$env:RID/publish/$exe"
           if ($LASTEXITCODE -or !($output -match '^PORT [1-9][0-9]*$')) {
             throw "Subscription host failed to start or shut down cleanly. $output"
