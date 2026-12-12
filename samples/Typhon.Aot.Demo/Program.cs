@@ -1,7 +1,7 @@
 // Typhon.Aot.Demo — the #409 Native AOT proof and JIT-vs-AOT measurement harness.
 //
 // ONE program, published two ways, running the SAME workload:
-//     dotnet run     -c Release --project samples/Typhon.Aot.Demo -- --json out/jit.json
+//     dotnet run     -c Release -p:PublishAot=false --project samples/Typhon.Aot.Demo -- --json out/jit.json
 //     dotnet publish -c Release -r win-x64 samples/Typhon.Aot.Demo   →  Typhon.Aot.Demo.exe --json out/aot.json
 //
 // Every phase is timed with the same Stopwatch code in both builds, and every phase ASSERTS its result, so "it ran"
@@ -30,6 +30,7 @@ const int ShardSize = 20_000;
 const int StartingCredits = 100;
 
 var processStart = Stopwatch.GetTimestamp();
+var allocatedAtStart = GC.GetTotalAllocatedBytes(precise: true);
 var phases = new List<(string Name, double Ms)>();
 var failures = new List<string>();
 string jsonPath = ArgValue(args, "--json");
@@ -58,7 +59,9 @@ int imperialsBefore = 0, woundedCount = 0, nearCount = 0, pendingMatches = 0;
 int survivors = 0, destroyedCount = 0;
 double tickP50 = 0, tickP99 = 0;
 long ticksRun = 0;
-int entitiesPerTick = 0;
+long updates = 0;
+double activeMs = 0;
+int sampledTicks = 0;
 
 // ══════════════════════════════════════════════════════════════════════════════
 // Phase 1 — open. Under AOT this is the moment of truth for the generated [ModuleInitializer] registration barrier:
@@ -146,7 +149,10 @@ using (var reader = dbe.CreateReadOnlyTransaction())
     long before = reader.Open(probe).Read(Character.Wallet).Credits;
     using (var w = dbe.CreateQuickTransaction())
     {
-        var entity = w.OpenMut(probe);        var wallet = entity.Read(Character.Wallet);        wallet.Credits += 10;        entity.Set(Character.Wallet, wallet);
+        var entity = w.OpenMut(probe);
+        var wallet = entity.Read(Character.Wallet);
+        wallet.Credits += 10;
+        entity.Set(Character.Wallet, wallet);
         w.Commit();
     }
     snapshotHeld = reader.Open(probe).Read(Character.Wallet).Credits == before;
@@ -236,7 +242,7 @@ using (var runtime = TyphonRuntime.Create(dbe, schedule =>
     SpinWait.SpinUntil(() => runtime.CurrentTickNumber >= TickTarget, TimeSpan.FromSeconds(TickTarget / 60.0 + 30));
     runtime.Shutdown();
     ticksRun = runtime.CurrentTickNumber;
-    (tickP50, tickP99, entitiesPerTick) = TickCost(runtime);
+    (tickP50, tickP99, updates, activeMs, sampledTicks) = TickCost(runtime);
 }
 swTick.Stop();
 phases.Add(("tick_loop", swTick.Elapsed.TotalMilliseconds));
@@ -302,6 +308,9 @@ using (var reopened = OpenEngine(dbDirectory))
 // Report
 // ══════════════════════════════════════════════════════════════════════════════
 var totalMs = Stopwatch.GetElapsedTime(processStart).TotalMilliseconds;
+var allocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - allocatedAtStart;
+var entitiesPerTick = sampledTicks > 0 ? (double)updates / sampledTicks : 0;
+var updatesPerSecond = activeMs > 0 ? updates * 1000.0 / activeMs : 0;
 var peakWorkingSetMb = Process.GetCurrentProcess().PeakWorkingSet64 / (1024.0 * 1024.0);
 
 Console.WriteLine();
@@ -313,10 +322,7 @@ foreach (var (name, ms) in phases)
 Console.WriteLine($"  {"TOTAL (in-process)",-24} {totalMs,10:F2} ms");
 Console.WriteLine();
 Console.WriteLine($"tick cost: p50 {tickP50:F3} ms   p99 {tickP99:F3} ms   entities/tick {entitiesPerTick:N0}");
-if (tickP50 > 0)
-{
-    Console.WriteLine($"throughput: {entitiesPerTick / tickP50 * 1000.0 / 1e6:F2}M entity-updates/sec");
-}
+Console.WriteLine($"active throughput: {updatesPerSecond / 1e6:F2}M entity-updates/sec over {sampledTicks} retained ticks");
 Console.WriteLine($"peak working set: {peakWorkingSetMb:F1} MB");
 Console.WriteLine();
 
@@ -374,7 +380,12 @@ void WriteJson(string path)
     sb.Append("  \"ticksRun\": ").Append(ticksRun.ToString(inv)).Append(",\n");
     sb.Append("  \"tickP50Ms\": ").Append(tickP50.ToString("F4", inv)).Append(",\n");
     sb.Append("  \"tickP99Ms\": ").Append(tickP99.ToString("F4", inv)).Append(",\n");
+    sb.Append("  \"sampledTicks\": ").Append(sampledTicks.ToString(inv)).Append(",\n");
+    sb.Append("  \"updates\": ").Append(updates.ToString(inv)).Append(",\n");
+    sb.Append("  \"activeMs\": ").Append(activeMs.ToString(inv)).Append(",\n");
     sb.Append("  \"entitiesPerTick\": ").Append(entitiesPerTick.ToString(inv)).Append(",\n");
+    sb.Append("  \"updatesPerSecond\": ").Append(updatesPerSecond.ToString(inv)).Append(",\n");
+    sb.Append("  \"allocatedBytes\": ").Append(allocatedBytes.ToString(inv)).Append(",\n");
     sb.Append("  \"peakWorkingSetMb\": ").Append(peakWorkingSetMb.ToString("F1", inv)).Append(",\n");
     sb.Append("  \"totalMs\": ").Append(totalMs.ToString("F2", inv)).Append(",\n");
     sb.Append("  \"failures\": ").Append(failures.Count.ToString(inv)).Append(",\n");
@@ -425,26 +436,29 @@ static (float x, float y) Place(int i)
 static Bounds PointBounds(float x, float y)
     => new Bounds { Box = new AABB2F { MinX = x, MaxX = x, MinY = y, MaxY = y } };
 
-static (double p50, double p99, int entities) TickCost(TyphonRuntime runtime)
+// Sum both work and time over the same telemetry window. ActualDurationMs excludes the tick rate limiter.
+static (double p50, double p99, long updates, double activeMs, int count) TickCost(TyphonRuntime runtime)
 {
     var ring = runtime.Telemetry;
     long oldest = ring.OldestAvailableTick;
     long newest = ring.NewestTick;
     if (newest < oldest)
     {
-        return (0, 0, 0);
+        return default;
     }
 
     int count = (int)(newest - oldest + 1);
     var durations = new float[count];
-    int entities = 0;
+    long entities = 0;
+    double duration = 0;
     for (int i = 0; i < count; i++)
     {
         ref readonly var t = ref ring.GetTick(oldest + i);
         durations[i] = t.ActualDurationMs;
-        entities = Math.Max(entities, t.TotalEntitiesProcessed);
+        entities += t.TotalEntitiesProcessed;
+        duration += t.ActualDurationMs;
     }
 
     Array.Sort(durations);
-    return (durations[count / 2], durations[Math.Min(count - 1, (int)(count * 0.99f))], entities);
+    return (durations[count / 2], durations[Math.Min(count - 1, (int)(count * 0.99f))], entities, duration, count);
 }

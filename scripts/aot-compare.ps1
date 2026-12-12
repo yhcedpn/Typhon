@@ -33,7 +33,7 @@ dotnet build $proj -c $Configuration -p:PublishAot=false --output $jitDir
 if ($LASTEXITCODE) { throw "JIT build failed" }
 
 Write-Host '== publishing Native AOT variant ==' -ForegroundColor Cyan
-dotnet publish $proj -c $Configuration -r $Rid -p:IlcTreatWarningsAsErrors=true
+dotnet publish $proj -c $Configuration -r $Rid -p:IlcTreatWarningsAsErrors=true -p:ILLinkTreatWarningsAsErrors=true
 if ($LASTEXITCODE) { throw "Native publish failed" }
 $binary = if ($Rid -like "win-*") { "Typhon.Aot.Demo.exe" } else { "Typhon.Aot.Demo" }
 $aotExe = Join-Path $repo "samples/Typhon.Aot.Demo/bin/$Configuration/net11.0/$Rid/publish/$binary"
@@ -41,25 +41,29 @@ if (-not (Test-Path $aotExe)) { throw "native binary not found at $aotExe" }
 Write-Host ("native binary: {0:N1} MB" -f ((Get-Item $aotExe).Length / 1MB))
 
 function Invoke-Variant {
-    param([string]$Tag, [string[]]$Cmd)
-    $samples = @()
-    for ($i = 0; $i -lt $Runs; $i++) {
-        $json = Join-Path $outDir "$Tag-$i.json"
-        $sw = [Diagnostics.Stopwatch]::StartNew()
-        $commandArgs = @($Cmd | Select-Object -Skip 1) + @('--json', $json, '--ticks', "$Ticks")
-        & $Cmd[0] @commandArgs | Out-Null
-        $sw.Stop()
-        if ($LASTEXITCODE -ne 0) { throw "$Tag run $i FAILED (exit $LASTEXITCODE) — an assertion did not hold" }
-        $r = Get-Content $json -Raw | ConvertFrom-Json
-        $samples += [pscustomobject]@{
-            WallMs = $sw.Elapsed.TotalMilliseconds
-            TotalMs = $r.totalMs
-            P50 = $r.tickP50Ms
-            P99 = $r.tickP99Ms
-            Rss = $r.peakWorkingSetMb
-            Thr = $r.entitiesPerTick / $r.tickP50Ms * 1000 / 1e6
-        }
+    param([string]$Tag, [string[]]$Cmd, [int]$Index)
+    $json = Join-Path $outDir "$Tag-$Index.json"
+    $commandArgs = @($Cmd | Select-Object -Skip 1) + @('--json', $json, '--ticks', "$Ticks")
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    & $Cmd[0] @commandArgs | Out-Null
+    $sw.Stop()
+    if ($LASTEXITCODE -ne 0) { throw "$Tag run $Index failed (exit $LASTEXITCODE)" }
+    $r = Get-Content $json -Raw | ConvertFrom-Json
+    if ($r.mode -ne $Tag -or $r.dynamicCodeSupported -ne ($Tag -eq 'jit') -or $r.failures -ne 0 -or $r.activeMs -le 0) {
+        throw "Invalid $Tag result in $json"
     }
+    [pscustomobject]@{
+        WallMs = $sw.Elapsed.TotalMilliseconds
+        OutsideMs = $sw.Elapsed.TotalMilliseconds - $r.totalMs
+        P50 = $r.tickP50Ms
+        P99 = $r.tickP99Ms
+        Rss = $r.peakWorkingSetMb
+        Allocated = $r.allocatedBytes / 1MB
+        Thr = $r.updatesPerSecond / 1e6
+    }
+}
+
+function Get-Medians($samples) {
     $median = {
         param($v)
         $sorted = @($v | Sort-Object)
@@ -67,15 +71,24 @@ function Invoke-Variant {
         if ($sorted.Count % 2) { $sorted[$mid] } else { ($sorted[$mid - 1] + $sorted[$mid]) / 2 }
     }
     [pscustomobject]@{
-        Wall = & $median ($samples.WallMs); Total = & $median ($samples.TotalMs)
+        Wall = & $median ($samples.WallMs); Startup = & $median ($samples.OutsideMs)
+        Allocated = & $median ($samples.Allocated)
         P50 = & $median ($samples.P50); P99 = & $median ($samples.P99)
         Rss = & $median ($samples.Rss); Thr = & $median ($samples.Thr)
     }
 }
 
 Write-Host "== running $Runs x $Ticks ticks ==" -ForegroundColor Cyan
-$jit = Invoke-Variant 'jit' @('dotnet', (Join-Path $jitDir 'Typhon.Aot.Demo.dll'))
-$aot = Invoke-Variant 'aot' @($aotExe)
+$commands = @{ jit = @('dotnet', (Join-Path $jitDir 'Typhon.Aot.Demo.dll')); aot = @($aotExe) }
+$samples = @{ jit = @(); aot = @() }
+for ($i = 0; $i -lt $Runs; $i++) {
+    $order = if ($i % 2) { 'aot', 'jit' } else { 'jit', 'aot' }
+    foreach ($tag in $order) {
+        $samples[$tag] += Invoke-Variant $tag $commands[$tag] $i
+    }
+}
+$jit = Get-Medians $samples.jit
+$aot = Get-Medians $samples.aot
 
 Write-Host ''
 Write-Host ("{0,-28}{1,12}{2,12}{3,13}" -f 'metric', 'JIT', 'AOT', 'AOT vs JIT')
@@ -85,12 +98,13 @@ foreach ($m in @(
     @{ Name = 'outside workload (ms)';    Key = 'Startup'; F = 'N1' },
     @{ Name = 'tick p50 (ms)';           Key = 'P50';  F = 'N3' },
     @{ Name = 'tick p99 (ms)';           Key = 'P99';  F = 'N3' },
-    @{ Name = 'throughput (M ent/s)';    Key = 'Thr';  F = 'N1' },
-    @{ Name = 'peak working set (MB)';   Key = 'Rss';  F = 'N1' })) {
-    if ($m.Key -eq 'Startup') { $j = $jit.Wall - $jit.Total; $a = $aot.Wall - $aot.Total }
-    else { $j = $jit.($m.Key); $a = $aot.($m.Key) }
-    Write-Host ("{0,-28}{1,12}{2,12}{3,12}" -f $m.Name, $j.ToString($m.F), $a.ToString($m.F),
-        ('{0:+0.0;-0.0}%' -f (($a - $j) / $j * 100)))
+    @{ Name = 'active (M updates/s)';    Key = 'Thr';  F = 'N1' },
+    @{ Name = 'managed allocations (MiB)'; Key = 'Allocated'; F = 'N1' },
+    @{ Name = 'peak working set (MiB)';   Key = 'Rss';  F = 'N1' })) {
+    $j = $jit.($m.Key)
+    $a = $aot.($m.Key)
+    $delta = if ($j -eq 0) { 'n/a' } else { '{0:+0.0;-0.0;0.0}%' -f (($a - $j) / $j * 100) }
+    Write-Host ("{0,-28}{1,12}{2,12}{3,12}" -f $m.Name, $j.ToString($m.F), $a.ToString($m.F), $delta)
 }
 Write-Host ''
 Write-Host 'Both variants PASSED every correctness assertion (a failure would have thrown above).' -ForegroundColor Green
