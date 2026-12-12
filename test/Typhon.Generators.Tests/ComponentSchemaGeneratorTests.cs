@@ -221,7 +221,7 @@ namespace Game
             using Typhon.Schema.Definition;
             namespace Typhon.Schema.Definition { public struct String1024 { } }
 
-            public struct Item { private String1024 _text; }
+            public struct Item { public System.Guid Id; private String1024 _text; }
             [Component("Position", 1)] public struct Position { public float X; }
             [Component("Bag", 1)] public struct Bag
             {

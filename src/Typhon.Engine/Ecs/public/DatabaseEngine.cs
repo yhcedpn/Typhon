@@ -3440,7 +3440,8 @@ public partial class DatabaseEngine : ResourceNode, IMetricSource, IDebugPropert
     /// is needed. Idempotent.
     /// </summary>
     /// <typeparam name="T">The collection's element type.</typeparam>
-    public static void RegisterComponentCollectionFactory<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>() where T : unmanaged
+    public static void RegisterComponentCollectionFactory<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>() where T : unmanaged
     {
         ComponentLayout.Register<T>();
         CollectionVsbsFactories.AddOrUpdate(typeof(T), static (engine, changeSet) => engine.GetComponentCollectionVSBS<T>(changeSet));
@@ -4738,7 +4739,9 @@ public partial class DatabaseEngine : ResourceNode, IMetricSource, IDebugPropert
     /// <param name="schemaValidation">How a persisted schema is reconciled with the runtime type; default <see cref="SchemaValidationMode.Enforce"/>.</param>
     /// <returns><see langword="true"/> on success; <see langword="false"/> when the component definition could not be built.</returns>
     /// <exception cref="InvalidOperationException">A Transient component declares a <c>ComponentCollection</c> field.</exception>
-    public bool RegisterComponentFromAccessor<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(ChangeSet changeSet = null, SchemaValidationMode schemaValidation = SchemaValidationMode.Enforce)
+    public bool RegisterComponentFromAccessor<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(
+        ChangeSet changeSet = null, SchemaValidationMode schemaValidation = SchemaValidationMode.Enforce)
         where T : unmanaged
     {
         try
@@ -4763,7 +4766,9 @@ public partial class DatabaseEngine : ResourceNode, IMetricSource, IDebugPropert
     internal bool OpenIncompleteForTests => _archetypeInitIncomplete;
 
     /// <summary>The body of <see cref="RegisterComponentFromAccessor{T}"/>.</summary>
-    private bool RegisterComponentFromAccessorCore<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(ChangeSet changeSet, SchemaValidationMode schemaValidation) where T : unmanaged
+    private bool RegisterComponentFromAccessorCore<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(
+        ChangeSet changeSet, SchemaValidationMode schemaValidation) where T : unmanaged
     {
         // Track this component Type for the registry lifecycle pairing in Dispose. Adding even on early-return / failure branches below is safe:
         // UnregisterEngineUse is idempotent on Types it doesn't know about, and any Type the engine touched MAY have ended up in

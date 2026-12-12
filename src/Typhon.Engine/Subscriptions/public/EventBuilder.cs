@@ -57,7 +57,8 @@ public enum EventRouting
 /// </remarks>
 /// <typeparam name="T">The event type.</typeparam>
 [PublicAPI]
-public sealed partial class EventBuilder<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T> where T : unmanaged
+public sealed partial class EventBuilder<
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T> where T : unmanaged
 {
     private readonly EventDeclaration _event;
 
@@ -258,7 +259,9 @@ public sealed class EventDeclaration
     private ProjectedField[] _fields;
     private Dictionary<string, Type> _enumTypes;
 
-    internal EventDeclaration([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type eventType, Func<int> marshalledSize, Func<string, int> offsetOf, int index, int payloadSize, MessageFieldDeclaration[] attributed = null)
+    internal EventDeclaration(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type eventType,
+        Func<int> marshalledSize, Func<string, int> offsetOf, int index, int payloadSize, MessageFieldDeclaration[] attributed = null)
     {
         EventType = eventType;
         MarshalledSize = marshalledSize;

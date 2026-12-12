@@ -89,15 +89,15 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
                 var compilation = ctx.SemanticModel.Compilation;
                 var fields = NestedFields(message, compilation, ct);
                 (string Name, bool IsBlittable) layout = default;
-                if (method.Name == "Event" && message.IsUnmanagedType && CanName(message)
+                if (message.IsUnmanagedType && CanName(message)
                     && compilation.IsSymbolAccessibleWithin(message, compilation.Assembly)
-                    && HasLayoutIssue(message, LayoutCheck.Event, 0) is bool invalid)
+                    && HasLayoutIssue(message, LayoutCheck.Message, 0) is bool invalid)
                 {
                     layout = (message.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), !invalid);
                 }
-                return (Fields: fields, Event: layout);
+                return (Fields: fields, Message: layout);
             });
-        var nested = nestedComponents.Collect().Combine(messages.Where(static m => !m.Fields.IsDefaultOrEmpty || m.Event.Name != null).Collect());
+        var nested = nestedComponents.Collect().Combine(messages.Where(static m => !m.Fields.IsDefaultOrEmpty || m.Message.Name != null).Collect());
 
         // (assembly name, whether Typhon.Engine is referenced by this compilation). The engine-typed ComponentCollection<T> factory can only be emitted when the
         // engine is reachable (directly or transitively); a schema-only assembly (references just Typhon.Schema.Definition) registers component specs via the
@@ -110,14 +110,14 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
             var (((components, archetypes), info), (componentFields, messageFields)) = pair;
             var dependencies = componentFields.Concat(messageFields.Select(static m => m.Fields)).SelectMany(static fields => fields)
                 .Distinct().OrderBy(static field => field.Name, StringComparer.Ordinal).ToArray();
-            var events = messageFields.Select(static m => m.Event).Where(static e => e.Name != null)
+            var layouts = messageFields.Select(static m => m.Message).Where(static e => e.Name != null)
                 .Distinct().OrderBy(static e => e.Name, StringComparer.Ordinal).ToArray();
-            if (components.IsDefaultOrEmpty && archetypes.IsDefaultOrEmpty && dependencies.Length == 0 && events.Length == 0)
+            if (components.IsDefaultOrEmpty && archetypes.IsDefaultOrEmpty && dependencies.Length == 0 && layouts.Length == 0)
             {
                 return;
             }
 
-            spc.AddSource("__TyphonRegistry.g.cs", EmitRegistrar(components, archetypes, info.Name, info.HasEngine, dependencies, events));
+            spc.AddSource("__TyphonRegistry.g.cs", EmitRegistrar(components, archetypes, info.Name, info.HasEngine, dependencies, layouts));
         });
 
         // Cascade-delete graph validation as a BUILD-TIME diagnostic (feature #514, phase 6). Mirrors the runtime ValidateCascadeDfs: a cycle or diamond in the
@@ -766,9 +766,9 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
         return result;
     }
 
-    private enum LayoutCheck { NestedText, Event }
+    private enum LayoutCheck { NestedText, Message }
 
-    // Mirror DatabaseDefinitions.HoldsText and EventHub.IsBlittable, including private and unannotated fields.
+    // Mirror DatabaseDefinitions.HoldsText and CommandRegistry.IsBlittable, including private and unannotated fields.
     // Reference assemblies can omit private fields. Leave incomplete layouts to the runtime.
     private static bool? HasLayoutIssue(ITypeSymbol type, LayoutCheck check, int depth)
     {
@@ -779,13 +779,13 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
         if (type.TypeKind == TypeKind.Enum || type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_UInt64
             or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_IntPtr or SpecialType.System_UIntPtr)
         {
-            return check == LayoutCheck.Event && type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char;
+            return check == LayoutCheck.Message && type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char;
         }
         if (depth > 8 || type is not INamedTypeSymbol { TypeKind: TypeKind.Struct } nested || nested.DeclaringSyntaxReferences.IsEmpty)
         {
             return null;
         }
-        if (check == LayoutCheck.Event && nested.GetAttributes().Any(static a =>
+        if (check == LayoutCheck.Message && nested.GetAttributes().Any(static a =>
             a.AttributeClass?.ToDisplayString() == "System.Runtime.InteropServices.StructLayoutAttribute"
             && a.ConstructorArguments.Length == 1
             && Convert.ToInt32(a.ConstructorArguments[0].Value, System.Globalization.CultureInfo.InvariantCulture) == (int)LayoutKind.Auto))
@@ -793,18 +793,24 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
             return true;
         }
 
+        // An external field can leave its own layout unknown. A later field can still prove this layout invalid.
+        bool? issue = false;
         foreach (var member in nested.GetMembers())
         {
             if (member is IFieldSymbol { IsStatic: false } field)
             {
                 var result = HasLayoutIssue(field.Type, check, depth + 1);
-                if (result != false)
+                if (result == true)
                 {
-                    return result;
+                    return true;
+                }
+                if (result == null)
+                {
+                    issue = null;
                 }
             }
         }
-        return false;
+        return issue;
     }
 
     // A generic method can declare a message containing Wrapper<T>. T is not in scope in the registrar.
@@ -834,7 +840,9 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
                     type = element;
                 }
 
-                if (type.TypeKind != TypeKind.Struct || type.SpecialType != SpecialType.None || type.IsRefLikeType
+                if (type.TypeKind != TypeKind.Struct || type.IsRefLikeType
+                    || type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_UInt64
+                        or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_IntPtr or SpecialType.System_UIntPtr
                     || !type.IsUnmanagedType || !seen.Add(type) || !CanName(type)
                     || !compilation.IsSymbolAccessibleWithin(type, compilation.Assembly))
                 {
@@ -858,7 +866,7 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
     // too. The collection factory is engine-typed, so it is emitted only when the engine is reachable; otherwise the backing store uses the runtime reflective
     // fallback for that element type.
     private static string EmitRegistrar(ImmutableArray<ComponentGenModel> models, ImmutableArray<string> archetypeFqns,
-        string assemblyName, bool hasEngine, (string Name, bool Text)[] dependencies, (string Name, bool IsBlittable)[] events)
+        string assemblyName, bool hasEngine, (string Name, bool Text)[] dependencies, (string Name, bool IsBlittable)[] layouts)
     {
         // Deterministic output: sort by fully-qualified name so the emitted registrar is byte-stable regardless of the collection order.
         var sorted = models.ToArray();
@@ -878,20 +886,20 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
         sb.Append("    internal static class __TyphonRegistry_").AppendLine(SanitizeIdentifier(assemblyName));
         sb.AppendLine("    {");
         sb.AppendLine("        /// <summary>Source-generated reflection-free component + archetype registration (feature #514). Runs once at assembly load.</summary>");
-        foreach (var (name, _) in dependencies)
-        {
-            sb.Append("        [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicFields | ")
-              .Append("global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicFields, typeof(").Append(name).AppendLine("))]");
-        }
         sb.AppendLine("        [global::System.Runtime.CompilerServices.ModuleInitializer]");
         sb.AppendLine("        internal static void Register()");
         sb.AppendLine("        {");
 
+        foreach (var (name, _) in dependencies)
+        {
+            sb.Append("            global::Typhon.Schema.Definition.GeneratedSchemaRegistry.RegisterNestedFields(typeof(").Append(name).AppendLine("));");
+        }
+
         if (hasEngine)
         {
-            foreach (var (name, isBlittable) in events)
+            foreach (var (name, isBlittable) in layouts)
             {
-                sb.Append("            global::Typhon.Schema.Definition.GeneratedSchemaRegistry.RegisterEventLayout<").Append(name)
+                sb.Append("            global::Typhon.Schema.Definition.GeneratedSchemaRegistry.RegisterMessageLayout<").Append(name)
                   .AppendLine(isBlittable ? ">(true);" : ">(false);");
             }
             foreach (var (name, text) in dependencies)

@@ -1142,7 +1142,8 @@ public sealed partial class DagScheduler : HighResolutionTimerServiceBase
             if (instance is ChunkedCallbackSystem chunked && chunked.HasUnboundContext(out var ctxType))
             {
                 throw new InvalidOperationException(
-                    $"System '{Systems[i].Name}' derives from ChunkedCallbackSystem<{ctxType.Name}> but no RegisterContext<{ctxType.Name}>(...) call was made.");
+                    $"System '{Systems[i].Name}' derives from ChunkedCallbackSystem<{ctxType.Name}> "
+                        + $"but no RegisterContext<{ctxType.Name}>(...) call was made.");
             }
         }
     }

@@ -53,6 +53,8 @@ internal sealed class ComponentLayout
 
     private static ComponentLayout Require(Type type)
     {
-        return Layouts.TryGetValue(type, out var layout) ? layout : throw new NotSupportedException($"No static field layout for '{type}'. Register the schema using the Typhon source generator.");
+        return Layouts.TryGetValue(type, out var layout)
+            ? layout
+            : throw new NotSupportedException($"No static field layout for '{type}'. Register the schema using the Typhon source generator.");
     }
 }

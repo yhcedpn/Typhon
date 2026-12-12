@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Typhon.Protocol;
+using Typhon.Schema.Definition;
 
 namespace Typhon.Engine.Internals;
 
@@ -547,7 +548,12 @@ internal sealed class CommandRegistry
         }
 
         var structType = declaration.CommandType;
-        RefuseUnsuitableStruct(structType, plan.Name);
+        if (!(declaration.IsBlittable ?? IsBlittable(structType)))
+        {
+            throw new InvalidOperationException(
+                $"Command '{plan.Name}': '{structType.Name}' is not blittable (a bool, a char, or a type with automatic layout). " +
+                "The decoder writes fields by offset. Use sequential or explicit layout, a byte for a flag and a ushort for a character.");
+        }
 
         var payloadSize = declaration.MarshalledSize();
         if (payloadSize > MaxPayloadBytes)
@@ -580,7 +586,9 @@ internal sealed class CommandRegistry
         };
     }
 
-    private static CommandFieldBinding BindField(CommandDeclaration declaration, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type structType, FieldPlan field, HashSet<string> bound)
+    private static CommandFieldBinding BindField(CommandDeclaration declaration,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type structType,
+        FieldPlan field, HashSet<string> bound)
     {
         if (field.ValueKind is not (FieldValueKind.Number or FieldValueKind.Integer64 or FieldValueKind.Text))
         {
@@ -761,27 +769,26 @@ internal sealed class CommandRegistry
             "their marshalled width differs from their managed width, so the offsets would be computed against a layout that is not the one in memory.");
     }
 
-    private static void RefuseUnsuitableStruct([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type structType, string name)
+    // Commands write and events read managed bytes at marshalled offsets. Even a private nested field can shift
+    // the next public field without changing the size of the struct (#1785). Check once when binding the catalog.
+    internal static bool IsBlittable(Type type, bool nested = false)
     {
-        if (structType.StructLayoutAttribute is { Value: LayoutKind.Auto })
+        foreach (var f in LayoutDivergence.InstanceFields(type, nested))
         {
-            throw new InvalidOperationException(
-                $"Command '{name}' uses '{structType.Name}', which declares LayoutKind.Auto. The decoder writes values at measured offsets, and an " +
-                "auto-laid-out struct has none it may rely on — declare it sequential (the C# default) or explicit.");
-        }
-
-        foreach (var field in structType.GetFields(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (field.FieldType == typeof(bool) || field.FieldType == typeof(char))
+            var element = f.GetCustomAttribute<FixedBufferAttribute>()?.ElementType ?? f.FieldType;
+            var t = element.IsEnum ? Enum.GetUnderlyingType(element) : element;
+            if (t == typeof(bool) || t == typeof(char) || (t.IsValueType && !t.IsPrimitive && !IsBlittable(t, nested: true)))
             {
-                throw new InvalidOperationException(
-                    $"Command '{name}' field '{structType.Name}.{field.Name}' is a {field.FieldType.Name}, whose marshalled width differs from its managed " +
-                    "width; every offset in the struct after it would be computed against the wrong layout. Use a byte for a flag.");
+                return false;
             }
         }
+
+        return !type.IsAutoLayout;
     }
 
-    private static string[] UnboundFields([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type structType, HashSet<string> bound)
+    private static string[] UnboundFields(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type structType,
+        HashSet<string> bound)
     {
         List<string> unbound = null;
         foreach (var field in structType.GetFields(BindingFlags.Public | BindingFlags.Instance))

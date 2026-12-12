@@ -14,7 +14,9 @@ namespace Typhon.Engine;
 /// </summary>
 [PublicAPI]
 #pragma warning disable TYPHON005 // Builder borrows Transaction, doesn't own it
-public unsafe class EcsNavigationQueryBuilder<TSourceArch, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] TSource, TTarget> where TSourceArch : class where TSource : unmanaged where TTarget : unmanaged
+public unsafe class EcsNavigationQueryBuilder<TSourceArch,
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] TSource,
+    TTarget> where TSourceArch : class where TSource : unmanaged where TTarget : unmanaged
 {
     private readonly NavigationQueryBuilder<TSource, TTarget> _inner;
     private readonly EcsQuery<TSourceArch> _query;

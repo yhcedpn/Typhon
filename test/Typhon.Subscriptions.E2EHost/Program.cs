@@ -62,7 +62,10 @@ public static class Program
                 RunWorld(Path.Combine(directory, nameof(LayoutChecks.Valid)), hz, LayoutChecks.Valid);
                 CheckRejected(directory, hz, LayoutChecks.InvalidText, "ushort at offset 0");
                 CheckRejected(directory, hz, LayoutChecks.InvalidEvent, "not blittable");
-                Console.WriteLine("Native message layouts verified.");
+                CheckRejected(directory, hz, LayoutChecks.InvalidCommand, "not blittable");
+                CheckRejected(directory, hz, LayoutChecks.InvalidMixedEvent, "not blittable");
+                LayoutChecks.CheckNestedText();
+                Console.WriteLine("Message and collection layouts verified.");
                 return 0;
             }
 
@@ -92,7 +95,7 @@ public static class Program
     {
         try
         {
-            RunWorld(Path.Combine(directory, reason), hz, declare);
+            RunWorld(Path.Combine(directory, declare.Method.Name), hz, declare);
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains(reason, StringComparison.Ordinal))
         {

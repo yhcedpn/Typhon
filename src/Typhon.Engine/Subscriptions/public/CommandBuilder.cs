@@ -94,7 +94,8 @@ public delegate void CommandOffTick<T>(SessionId session, in T command) where T 
 /// </remarks>
 /// <typeparam name="T">The command type: an unmanaged struct, declared in an assembly a client can reference without the engine.</typeparam>
 [PublicAPI]
-public sealed class CommandBuilder<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T> where T : unmanaged
+public sealed class CommandBuilder<
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T> where T : unmanaged
 {
     private readonly CommandDeclaration _command;
 
@@ -277,7 +278,9 @@ public sealed class CommandDeclaration
     private ProjectedField[] _fields;
     private Dictionary<string, Type> _enumTypes;
 
-    internal CommandDeclaration([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type commandType, Func<int> marshalledSize, Func<string, int> offsetOf, int index, MessageFieldDeclaration[] attributed = null)
+    internal CommandDeclaration(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type commandType,
+        Func<int> marshalledSize, Func<string, int> offsetOf, int index, MessageFieldDeclaration[] attributed = null)
     {
         CommandType = commandType;
         MarshalledSize = marshalledSize;
@@ -294,6 +297,7 @@ public sealed class CommandDeclaration
     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)]
     public Type CommandType { get; }
 
+    internal bool? IsBlittable { get; init; }
     internal Func<int> MarshalledSize { get; }
     internal Func<string, int> OffsetOf { get; }
 
@@ -473,7 +477,9 @@ internal static class MessageContract
     /// <param name="name">The declaration's name.</param>
     /// <param name="sourceFieldName">The field the selector resolved to.</param>
     /// <param name="verb">The builder verb that was called.</param>
-    internal static void RequireDeclarableField([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type messageType, string what, string name, string sourceFieldName, string verb)
+    internal static void RequireDeclarableField(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type messageType,
+        string what, string name, string sourceFieldName, string verb)
     {
         if (FieldsOf(messageType).ContainsKey(sourceFieldName))
         {
@@ -547,7 +553,9 @@ internal static class MessageContract
     /// <param name="enumTypes">Filled with the CLR enum behind each defaulted enum field, keyed by wire name; empty when there is none.</param>
     /// <returns>The complete set.</returns>
     /// <exception cref="InvalidOperationException">A field has no default codec and the declaration neither gave it one nor ignored it.</exception>
-    internal static ProjectedField[] Complete([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type messageType, string what, string name, List<ProjectedField> declared, HashSet<string> ignored,
+    internal static ProjectedField[] Complete(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type messageType,
+        string what, string name, List<ProjectedField> declared, HashSet<string> ignored,
         MessageFieldDeclaration[] attributed, out Dictionary<string, Type> enumTypes)
     {
         enumTypes = new Dictionary<string, Type>(StringComparer.Ordinal);
@@ -789,7 +797,8 @@ internal static class MessageContract
     }
 
     /// <summary>The message type's public instance fields, by name.</summary>
-    private static Dictionary<string, FieldInfo> FieldsOf([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type messageType)
+    private static Dictionary<string, FieldInfo> FieldsOf(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type messageType)
     {
         var fields = messageType.GetFields(BindingFlags.Public | BindingFlags.Instance);
         var result = new Dictionary<string, FieldInfo>(fields.Length, StringComparer.Ordinal);

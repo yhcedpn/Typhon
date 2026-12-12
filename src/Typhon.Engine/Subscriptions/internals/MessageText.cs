@@ -30,7 +30,9 @@ internal static class MessageText
         internal static readonly ConcurrentDictionary<Type, Func<int>> Resolvers = new();
     }
 
-    internal static void Register<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>() where T : unmanaged, IInlineUtf8Text
+    internal static void Register<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(
+        ) where T : unmanaged, IInlineUtf8Text
     {
         if (!RuntimeFeature.IsDynamicCodeSupported)
         {
@@ -38,7 +40,9 @@ internal static class MessageText
         }
     }
 
-    private static int ResolveTyped<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>() where T : unmanaged, IInlineUtf8Text
+    private static int ResolveTyped<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(
+        ) where T : unmanaged, IInlineUtf8Text
     {
         var capacity = default(T).Capacity;
         RequireBinderLayout(typeof(T), capacity, static field => (int)Marshal.OffsetOf<T>(field));
@@ -154,7 +158,9 @@ internal static class MessageText
     /// and is this engine's usual answer to a load-bearing assumption.
     /// </para>
     /// </remarks>
-    private static void RequireBinderLayout([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type type, int capacity, Func<string, int> offsetOf)
+    private static void RequireBinderLayout(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type type,
+        int capacity, Func<string, int> offsetOf)
     {
         var size = FieldSize(type);
         var expected = capacity + sizeof(ushort);

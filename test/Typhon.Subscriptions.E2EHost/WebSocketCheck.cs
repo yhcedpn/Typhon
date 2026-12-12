@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Threading;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Typhon.Client;
 using Typhon.Engine;
 using Typhon.Profiler.AspNetCore;
+using Typhon.Protocol;
 using Typhon.Subscriptions.AspNetCore;
 
 namespace Typhon.Subscriptions.E2EHost;
@@ -41,15 +43,29 @@ internal static class WebSocketCheck
                 throw new InvalidOperationException("The HTTP catalog differs from the running world's catalog.");
             }
 
+            const ulong token = (1UL << 60) + 1;
+            var collector = new EventCollector();
+            var events = new List<ReceivedEvent>();
+            var echoed = new TaskCompletionSource<ReceivedEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
             await using var client = new TyphonClient(new ClientOptions
             {
                 Endpoint = new UriBuilder(http.BaseAddress) { Scheme = "ws", Path = "/ws" }.Uri,
                 Kind = kind,
                 Reconnect = false,
+                Events = collector,
             });
             var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             client.FrameApplied += store =>
             {
+                collector.TakeFrame(events);
+                foreach (var message in events)
+                {
+                    if (message.Name == "E2eEchoed")
+                    {
+                        echoed.TrySetResult(message);
+                    }
+                }
+
                 if (store.Frames == 3)
                 {
                     received.SetResult();
@@ -57,9 +73,21 @@ internal static class WebSocketCheck
             };
 
             await client.ConnectAsync(timeout.Token);
+            var values = new RecordValues
+            {
+                ["Value"] = FieldValue.Of(42),
+                ["Code"] = FieldValue.Of(12345),
+                ["Token"] = FieldValue.OfUInt64(token),
+            };
+            await client.SendCommandAsync("E2eEcho", values, timeout.Token);
             await received.Task.WaitAsync(timeout.Token);
+            var echo = await echoed.Task.WaitAsync(timeout.Token);
+            if (echo.Numbers["Value"][0] != 42 || echo.Numbers["Code"][0] != 12345 || echo.Integers["Token"][0] != token)
+            {
+                throw new InvalidOperationException("The echoed command changed on the wire.");
+            }
             await client.CloseAsync().WaitAsync(timeout.Token);
-            Console.WriteLine("WebSocket catalog and three subscription frames verified.");
+            Console.WriteLine("WebSocket catalog, frames and command round trip verified.");
         }
         finally
         {

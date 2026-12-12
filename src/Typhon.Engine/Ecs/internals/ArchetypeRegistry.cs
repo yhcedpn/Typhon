@@ -194,7 +194,8 @@ internal static class ArchetypeRegistry
     /// Declare a component for an archetype. Called from <see cref="Archetype{TSelf}.Register{T}"/>.
     /// Assigns or reuses a ComponentTypeId and records the pending slot.
     /// </summary>
-    internal static Comp<T> DeclareComponent<TArchetype, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>() where T : unmanaged
+    internal static Comp<T> DeclareComponent<TArchetype,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>() where T : unmanaged
     {
         // Serialise concurrent registrations (parallel test fixtures / Workbench ALCs declare components from separate threads). Reentrant.
         using var scopeLock = RegistrationLock.EnterScope();

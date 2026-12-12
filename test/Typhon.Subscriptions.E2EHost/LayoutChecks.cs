@@ -1,7 +1,9 @@
+using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Typhon.Engine;
 using Typhon.Protocol;
+using Typhon.Schema.Definition;
 
 namespace Typhon.Subscriptions.E2EHost;
 
@@ -63,6 +65,60 @@ internal static class LayoutChecks
 
         private Flag _flag;
         public ushort Code;
+    }
+
+    // An opaque field must not hide a later field whose layout the generator can disprove.
+    [StructLayout(LayoutKind.Sequential, Size = 24)]
+    internal struct MixedEvent
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Flag
+        {
+            public bool Value;
+        }
+
+        private Guid _id;
+        private Flag _flag;
+        public ushort Code;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Item
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Note
+        {
+            public String1024 Text;
+        }
+
+        private Guid _id;
+        private Note _note;
+    }
+
+    [Component("LayoutChecks.Bag", 1)]
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Bag
+    {
+        [Field] public ComponentCollection<Item> Items;
+    }
+
+    internal static void InvalidCommand(SubscriptionsRegistry subs) =>
+        subs.Command<BadEvent>(c => c.Field(m => m.Code, Codec.U16));
+
+    internal static void InvalidMixedEvent(SubscriptionsRegistry subs) =>
+        subs.Event<MixedEvent>(e => e.Broadcast().Field(m => m.Code, Codec.U16));
+
+    internal static void CheckNestedText()
+    {
+        try
+        {
+            new DatabaseDefinitions().CreateFromAccessor<Bag>();
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("String1024", StringComparison.Ordinal))
+        {
+            return;
+        }
+        throw new InvalidOperationException("The schema accepted a collection element containing a String1024.");
     }
 
     internal static void Valid(SubscriptionsRegistry subs)

@@ -57,7 +57,9 @@ public sealed class SubscriptionsRegistry
     /// <c>Event&lt;T&gt;</c> and <c>Command&lt;T&gt;</c> calls. Call it before starting a host that registers messages indirectly.
     /// </summary>
     /// <typeparam name="T">The inline text struct, with a leading ushort length and a fixed byte buffer.</typeparam>
-    public static void RegisterInlineText<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>() where T : unmanaged, IInlineUtf8Text =>
+    public static void RegisterInlineText<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(
+        ) where T : unmanaged, IInlineUtf8Text =>
         MessageText.Register<T>();
 
     private readonly List<ArchetypeProjection> _archetypes = [];
@@ -280,7 +282,9 @@ public sealed class SubscriptionsRegistry
     /// <b>Emitted, not drained (09 § 11, Q3).</b> An event a client sees is emitted explicitly, as state is pushed (ADR-067): an application that also
     /// applies its events keeps its own <see cref="EventQueue{T}"/> for the simulation and emits what clients should see.
     /// </remarks>
-    public SubscriptionsRegistry Event<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(Action<EventBuilder<T>> configure) where T : unmanaged
+    public SubscriptionsRegistry Event<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(
+        Action<EventBuilder<T>> configure) where T : unmanaged
     {
         ThrowIfFrozen();
         ArgumentNullException.ThrowIfNull(configure);
@@ -297,7 +301,7 @@ public sealed class SubscriptionsRegistry
         var declaration = new EventDeclaration(typeof(T), static () => Marshal.SizeOf<T>(),
             static field => (int)Marshal.OffsetOf<T>(field), _events.Count, System.Runtime.CompilerServices.Unsafe.SizeOf<T>(), AttributedFieldsOf<T>())
         {
-            IsBlittable = GeneratedSchemaRegistry.EventLayout<T>.IsBlittable
+            IsBlittable = GeneratedSchemaRegistry.MessageLayout<T>.IsBlittable
         };
         configure(new EventBuilder<T>(declaration));
 
@@ -314,7 +318,9 @@ public sealed class SubscriptionsRegistry
     /// <typeparam name="T">The command type: an unmanaged struct.</typeparam>
     /// <param name="configure">Declares delivery, rate, roles and pre-check.</param>
     /// <returns>This registry.</returns>
-    public SubscriptionsRegistry Command<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(Action<CommandBuilder<T>> configure) where T : unmanaged
+    public SubscriptionsRegistry Command<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>(
+        Action<CommandBuilder<T>> configure) where T : unmanaged
     {
         ThrowIfFrozen();
         ArgumentNullException.ThrowIfNull(configure);
@@ -329,7 +335,10 @@ public sealed class SubscriptionsRegistry
         }
 
         var declaration = new CommandDeclaration(typeof(T), static () => Marshal.SizeOf<T>(),
-            static field => (int)Marshal.OffsetOf<T>(field), _commands.Count, AttributedFieldsOf<T>());
+            static field => (int)Marshal.OffsetOf<T>(field), _commands.Count, AttributedFieldsOf<T>())
+        {
+            IsBlittable = GeneratedSchemaRegistry.MessageLayout<T>.IsBlittable
+        };
         configure(new CommandBuilder<T>(declaration));
 
         // Here, and not at Start: a field defaults to its raw type, and the types that have no default — a 64-bit integer, a double — can only be answered by

@@ -90,6 +90,8 @@ namespace Typhon.Engine
             [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
             public struct Auto { public int Id; }
             public struct External { public System.Guid Id; }
+            public struct Mixed { public System.Guid Id; private Hidden _detail; }
+            public struct Input { private char _tag; public int Code; }
             public struct Slot { public Buffer Position; }
             public struct Wrapper<T> where T : unmanaged { public T Value; }
             public struct Indirect<T> where T : unmanaged { public Wrapper<T> Field; }
@@ -103,6 +105,8 @@ namespace Typhon.Engine
                     registry.Event<Bad>();
                     registry.Event<Auto>();
                     registry.Event<External>();
+                    registry.Event<Mixed>();
+                    registry.Command<Input>();
                     registry.Command<Chat>();
                 }
             }
@@ -113,10 +117,12 @@ namespace Typhon.Engine
         var registry = sources.Single(s => s.Contains("__TyphonRegistry_"));
         Assert.That(registry, Does.Contain("typeof(global::Buffer)"));
         Assert.That(registry, Does.Not.Contain("Wrapper<T>"));
-        Assert.That(registry, Does.Contain("RegisterEventLayout<global::Chat>(true)"));
-        Assert.That(registry, Does.Contain("RegisterEventLayout<global::Bad>(false)"));
-        Assert.That(registry, Does.Contain("RegisterEventLayout<global::Auto>(false)"));
-        Assert.That(registry, Does.Not.Contain("RegisterEventLayout<global::External>"));
+        Assert.That(registry, Does.Contain("RegisterMessageLayout<global::Chat>(true)"));
+        Assert.That(registry, Does.Contain("RegisterMessageLayout<global::Bad>(false)"));
+        Assert.That(registry, Does.Contain("RegisterMessageLayout<global::Mixed>(false)"));
+        Assert.That(registry, Does.Contain("RegisterMessageLayout<global::Input>(false)"));
+        Assert.That(registry, Does.Contain("RegisterMessageLayout<global::Auto>(false)"));
+        Assert.That(registry, Does.Not.Contain("RegisterMessageLayout<global::External>"));
         Assert.That(registry, Does.Contain("RegisterComponentCollectionFactory<global::Slot>()"));
         Assert.That(registry.Split("RegisterInlineText<global::Label>()"), Has.Length.EqualTo(2));
     }
