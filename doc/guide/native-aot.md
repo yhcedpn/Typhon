@@ -14,6 +14,10 @@ The key question is **when do you learn the schema?** If a user picks an assembl
 as they can in the [Workbench](../tools/workbench/index.md) or the Shell, keep that host on the JIT runtime
 and leave trimming off. You can still use it to inspect a database written by your native server.
 
+Start with the JIT for a long-running shard. In the [original experiment](https://github.com/Log2n-io/Typhon/issues/409),
+the native process spent about 57% less time before `Main` but delivered about 13% fewer steady-state updates per second.
+Those figures describe that workload. Measure your own tick budget, startup cost and memory use before choosing a deployment.
+
 ## Build the host
 
 The engine, schema definitions, profiler, protocol, client and both ASP.NET Core integrations run the AOT,
@@ -56,7 +60,7 @@ at startup and rejects the reversed layout.
 
 When the generator sees a concrete `Command<Say>` or `Event<Said>` call, it registers accessible custom text
 fields and preserves the fields of nested structs it can name. For layouts it can inspect in full, it also
-records whether an event can be read by offset and whether a nested component or collection element holds
+records whether a command or event can be read by offset and whether a nested component or collection element holds
 a `String1024`. Both checks include private fields. A reference assembly can omit those fields, so Typhon
 checks incomplete layouts at startup.
 
@@ -67,8 +71,18 @@ the runtime.
 SubscriptionsRegistry.RegisterInlineText<ChatText>();
 ```
 
-If a nested type is private to a containing type or only discovered indirectly, preserve its public and non-public
-instance fields with `DynamicDependency` on a reachable method. Check each such declaration in the published app.
+A native host rejects an incomplete layout if it cannot verify the fields of a nested type. For a private
+type in another assembly, register that type from code that can name it, before the host opens the database.
+Repeat for nested types that the generator cannot reach. Registration keeps the fields available for inspection.
+It does not make a `bool` or `char` safe to read by offset.
+
+```csharp
+GeneratedSchemaRegistry.RegisterNestedFields(typeof(Header));
+```
+
+For query predicates, use literals or capture values in locals. A native host cannot compile an arbitrary
+constant expression at runtime. For example, compute `var limit = baseline + margin;` before passing
+`x => x.Level > limit` to the query.
 
 ## Verify the executable
 
@@ -86,12 +100,15 @@ $exe = if ($IsWindows) { 'Typhon.Subscriptions.E2EHost.exe' } else { 'Typhon.Sub
 
 The script runs the same workload under JIT and Native AOT. It checks transactions, indexed and spatial queries,
 pending writes, scheduled systems and persistence after reopening the database. Use longer runs to study sustained
-throughput.
+throughput. The script alternates run order and reports medians. Active throughput divides the total entity
+updates by total execution time over the same retained ticks, excluding pacing. The JSON records the size of
+that window and managed allocation bytes. Time outside the workload includes process startup and shutdown.
 
 - `--check-layouts` binds a twelve-byte text in a command and an event. It rejects both the reversed text
-  and an event whose nested `bool` shifts the next field without changing the size of the event.
+  and messages whose nested `bool` shifts a field without changing the total size. It also rejects a collection
+  element containing a nested `String1024`.
 - `--check-websocket` starts Kestrel on loopback, compares its HTTP catalog with the running world's catalog
-  and waits for the .NET client to apply three subscription frames.
+  and checks three subscription frames and the values echoed from a command, including a 64-bit token.
 
 With no arguments the host prints `PORT` and its bound TCP port, then serves clients until you close standard input.
 
@@ -107,7 +124,7 @@ of native applications.
 
 ## Runtime Async
 
-The .NET 11 engine, client and ASP.NET Core subscription transport opt in to
+The .NET 11 engine, client and ASP.NET Core subscription transport can opt in to
 [Runtime Async](https://learn.microsoft.com/dotnet/core/whats-new/dotnet-11/runtime#runtime-async).
-To compare compiler behavior when building from source, pass `-p:TyphonRuntimeAsync=false` to `dotnet build`.
+To compare compiler behavior when building from source, pass `-p:TyphonRuntimeAsync=true` to `dotnet build`.
 This setting has no effect on prebuilt NuGet assemblies or the .NET Standard client target.
