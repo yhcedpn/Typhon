@@ -46,15 +46,15 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $exe = if ($IsWindows) { 'Typhon.Aot.Demo.exe' } else { 'Typhon.Aot.Demo' }
           & "./samples/Typhon.Aot.Demo/bin/Release/net11.0/$env:RID/publish/$exe" --ticks 300
-      - name: Check WebSocket delivery on the JIT
+      - name: Test the subscription server on the JIT and Native AOT
         env:
           TYPHON__CORRELATION__ENABLED: 'true'
+          TYPHON__PROFILER__ENABLED: 'true'
         run: |
-          dotnet run --project test/Typhon.Subscriptions.E2EHost -c Release -- --check-websocket
-      - name: Publish and test the subscription server
-        env:
-          TYPHON__CORRELATION__ENABLED: 'true'
-        run: |
+          dotnet run --project test/Typhon.Subscriptions.E2EHost -c Release -- --check-layouts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project test/Typhon.Subscriptions.E2EHost -c Release --no-build -- --check-websocket
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet publish test/Typhon.Subscriptions.E2EHost -c Release -r $env:RID -p:TyphonNative=true -p:IlcTreatWarningsAsErrors=true -p:ILLinkTreatWarningsAsErrors=true
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $exe = if ($IsWindows) { 'Typhon.Subscriptions.E2EHost.exe' } else { 'Typhon.Subscriptions.E2EHost' }

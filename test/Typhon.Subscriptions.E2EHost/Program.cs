@@ -60,16 +60,10 @@ public static class Program
             {
                 // Use separate worlds so the live SDK tests always see their original catalog.
                 RunWorld(Path.Combine(directory, nameof(LayoutChecks.Valid)), hz, LayoutChecks.Valid);
-                try
-                {
-                    RunWorld(Path.Combine(directory, nameof(LayoutChecks.Invalid)), hz, LayoutChecks.Invalid);
-                }
-                catch (InvalidOperationException ex) when (ex.Message.Contains("ushort at offset 0", StringComparison.Ordinal))
-                {
-                    Console.WriteLine("Native message layouts verified.");
-                    return 0;
-                }
-                throw new InvalidOperationException("The binder accepted a text with its length after the buffer.");
+                CheckRejected(directory, hz, LayoutChecks.InvalidText, "ushort at offset 0");
+                CheckRejected(directory, hz, LayoutChecks.InvalidEvent, "not blittable");
+                Console.WriteLine("Native message layouts verified.");
+                return 0;
             }
 
             if (args is ["--check-websocket"])
@@ -92,6 +86,19 @@ public static class Program
             {
             }
         }
+    }
+
+    private static void CheckRejected(string directory, int hz, Action<SubscriptionsRegistry> declare, string reason)
+    {
+        try
+        {
+            RunWorld(Path.Combine(directory, reason), hz, declare);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains(reason, StringComparison.Ordinal))
+        {
+            return;
+        }
+        throw new InvalidOperationException($"The binder accepted an invalid layout. Expected '{reason}'.");
     }
 
     private static void RunWorld(string directory, int hz, Action<SubscriptionsRegistry> declare = null, Action<TyphonRuntime> run = null)

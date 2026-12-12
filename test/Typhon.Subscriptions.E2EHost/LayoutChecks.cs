@@ -51,12 +51,29 @@ internal static class LayoutChecks
         public Reversed Body;
     }
 
+    // Code is at byte 2 in memory and byte 4 when marshalled. Both versions still occupy eight bytes.
+    [StructLayout(LayoutKind.Sequential, Size = 8)]
+    internal struct BadEvent
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Flag
+        {
+            public bool Value;
+        }
+
+        private Flag _flag;
+        public ushort Code;
+    }
+
     internal static void Valid(SubscriptionsRegistry subs)
     {
         subs.Command<Say>(c => c.Field(m => m.Body, Codec.Str(12)));
         subs.Event<Said>(e => e.Broadcast().Field(m => m.Body, Codec.Str(12)));
     }
 
-    internal static void Invalid(SubscriptionsRegistry subs) =>
+    internal static void InvalidEvent(SubscriptionsRegistry subs) =>
+        subs.Event<BadEvent>(e => e.Broadcast().Field(m => m.Code, Codec.U16));
+
+    internal static void InvalidText(SubscriptionsRegistry subs) =>
         subs.Command<BadText>(c => c.Field(m => m.Body, Codec.Str(12)));
 }

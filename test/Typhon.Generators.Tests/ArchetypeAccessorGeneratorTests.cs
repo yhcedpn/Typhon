@@ -85,6 +85,11 @@ namespace Typhon.Engine
             public struct Buffer { public int Value; }
             public struct Label : Typhon.Protocol.IInlineUtf8Text { private Buffer _bytes; }
             public struct Chat { public Label Text; }
+            public struct Hidden { private bool _flag; }
+            public struct Bad { public Hidden Detail; }
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+            public struct Auto { public int Id; }
+            public struct External { public System.Guid Id; }
             public struct Slot { public Buffer Position; }
             public struct Wrapper<T> where T : unmanaged { public T Value; }
             public struct Indirect<T> where T : unmanaged { public Wrapper<T> Field; }
@@ -95,6 +100,9 @@ namespace Typhon.Engine
                 public void Declare(SubscriptionsRegistry registry)
                 {
                     registry.Event<Chat>();
+                    registry.Event<Bad>();
+                    registry.Event<Auto>();
+                    registry.Event<External>();
                     registry.Command<Chat>();
                 }
             }
@@ -105,6 +113,10 @@ namespace Typhon.Engine
         var registry = sources.Single(s => s.Contains("__TyphonRegistry_"));
         Assert.That(registry, Does.Contain("typeof(global::Buffer)"));
         Assert.That(registry, Does.Not.Contain("Wrapper<T>"));
+        Assert.That(registry, Does.Contain("RegisterEventLayout<global::Chat>(true)"));
+        Assert.That(registry, Does.Contain("RegisterEventLayout<global::Bad>(false)"));
+        Assert.That(registry, Does.Contain("RegisterEventLayout<global::Auto>(false)"));
+        Assert.That(registry, Does.Not.Contain("RegisterEventLayout<global::External>"));
         Assert.That(registry, Does.Contain("RegisterComponentCollectionFactory<global::Slot>()"));
         Assert.That(registry.Split("RegisterInlineText<global::Label>()"), Has.Length.EqualTo(2));
     }
