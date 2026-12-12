@@ -54,6 +54,8 @@ public static class LayoutDivergence
     /// </remarks>
     public static bool Detect(Type type, out string path, out string kind) => Detect(type, marshalsCharAsTwoBytes: false, 0, out path, out kind);
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Only used for reflection-based schemas. The caller must preserve fields of nested value types, including nonpublic fields.")]
     private static bool Detect(Type type, bool marshalsCharAsTwoBytes, int depth, out string path, out string kind)
     {
         path = null;

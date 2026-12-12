@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -621,7 +622,7 @@ internal sealed class EventHub
         int marshalled;
         try
         {
-            marshalled = Marshal.SizeOf(type);
+            marshalled = declaration.MarshalledSize();
         }
         catch (ArgumentException)
         {
@@ -652,7 +653,7 @@ internal sealed class EventHub
         var entities = new int[declaration.RoutingEntityFields.Count];
         for (var i = 0; i < entities.Length; i++)
         {
-            entities[i] = (int)Marshal.OffsetOf(type, declaration.RoutingEntityFields[i]);
+            entities[i] = declaration.OffsetOf(declaration.RoutingEntityFields[i]);
         }
 
         return new EventTypeInfo(declaration.Name, declaration.Index, message.Idx, declaration.Routing, entities, declaration.RoutingPointReader,
@@ -663,7 +664,9 @@ internal sealed class EventHub
     /// <summary>The most bytes an event's leading bit pack may take.</summary>
     public const int MaxPackBytes = 64;
 
-    private static bool IsBlittable(Type type)
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2072",
+        Justification = "Event<T> preserves the top-level fields. Nested message structs must retain their fields for binding and layout validation.")]
+    private static bool IsBlittable([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type type)
     {
         foreach (var f in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
         {
@@ -677,7 +680,7 @@ internal sealed class EventHub
         return !type.IsAutoLayout;
     }
 
-    private static EventFieldBinding Bind(EventDeclaration declaration, Type type, FieldPlan field)
+    private static EventFieldBinding Bind(EventDeclaration declaration, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type type, FieldPlan field)
     {
         if (field.ValueKind is not (FieldValueKind.Number or FieldValueKind.Integer64 or FieldValueKind.Text))
         {
@@ -700,7 +703,7 @@ internal sealed class EventHub
 
         var member = type.GetField(sourceName, BindingFlags.Public | BindingFlags.Instance)
                      ?? throw new InvalidOperationException($"Event '{declaration.Name}' carries '{field.Name}', and '{type.Name}' has no field '{sourceName}'.");
-        var offset = (int)Marshal.OffsetOf(type, sourceName);
+        var offset = declaration.OffsetOf(sourceName);
         if (field.ValueKind == FieldValueKind.Text)
         {
             var capacity = MessageText.CapacityOf(member.FieldType)
@@ -739,7 +742,7 @@ internal sealed class EventHub
         }
 
         var (element, elementSize) = CommandRegistry.ElementOf(member.FieldType, declaration.Name, field.Name, field.Components);
-        var fieldSize = Marshal.SizeOf(member.FieldType.IsEnum ? Enum.GetUnderlyingType(member.FieldType) : member.FieldType);
+        var fieldSize = MessageText.FieldSize(member.FieldType);
         if (fieldSize != field.Components * elementSize)
         {
             throw new InvalidOperationException(

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.Concurrent;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -62,6 +63,21 @@ internal static class MessageText
     /// <returns>Its capacity in UTF-8 bytes, or <see langword="null"/>.</returns>
     public static int? CapacityOf(Type type) => Capacities.GetOrAdd(type, Resolve);
 
+    // Bindings address managed bytes. Preserve the marshalled-size cross-check where dynamic marshalling is available.
+    internal static int FieldSize(Type type)
+    {
+        if (type.IsEnum)
+        {
+            type = Enum.GetUnderlyingType(type);
+        }
+
+        return System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported
+            ? Marshal.SizeOf(type)
+            : System.Runtime.CompilerServices.RuntimeHelpers.SizeOf(type.TypeHandle);
+    }
+
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2067",
+        Justification = "Built-in wire text types use the direct paths below. User-defined text structs must preserve their default constructor and fields when trimming.")]
     private static int? Resolve(Type type)
     {
         // No null check: ConcurrentDictionary.GetOrAdd throws on a null key before the factory is ever reached.
@@ -77,8 +93,18 @@ internal static class MessageText
             return null;
         }
 
+        if (type == typeof(Utf8Text64))
+        {
+            RequireBinderLayout(typeof(Utf8Text64), Utf8Text64.Capacity, static field => (int)Marshal.OffsetOf<Utf8Text64>(field));
+            return Utf8Text64.Capacity;
+        }
+        if (type == typeof(Utf8Text256))
+        {
+            RequireBinderLayout(typeof(Utf8Text256), Utf8Text256.Capacity, static field => (int)Marshal.OffsetOf<Utf8Text256>(field));
+            return Utf8Text256.Capacity;
+        }
         var capacity = ((IInlineUtf8Text)Activator.CreateInstance(type)).Capacity;
-        RequireBinderLayout(type, capacity);
+        RequireBinderLayout(type, capacity, field => (int)Marshal.OffsetOf(type, field));
         return capacity;
     }
 
@@ -99,9 +125,9 @@ internal static class MessageText
     /// and is this engine's usual answer to a load-bearing assumption.
     /// </para>
     /// </remarks>
-    private static void RequireBinderLayout(Type type, int capacity)
+    private static void RequireBinderLayout([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type type, int capacity, Func<string, int> offsetOf)
     {
-        var size = Marshal.SizeOf(type);
+        var size = FieldSize(type);
         var expected = capacity + sizeof(ushort);
         if (size != expected)
         {
@@ -121,7 +147,7 @@ internal static class MessageText
             }
         }
 
-        if (length is null || (int)Marshal.OffsetOf(type, length.Name) != 0)
+        if (length is null || offsetOf(length.Name) != 0)
         {
             throw new InvalidOperationException(
                 $"Inline text type '{type.Name}' must hold its length as a ushort at offset 0: the command and event " +

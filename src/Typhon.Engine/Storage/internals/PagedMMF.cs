@@ -3968,6 +3968,8 @@ public partial class PagedMMF : ResourceNode, IMemoryResource
     private static readonly object AcwTraceLock = new();
     private static readonly Dictionary<string, (int Inc, int Dec)> AcwTraceBuckets = [];
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Diagnostic stack capture skips frames whose method metadata is unavailable.")]
     private static void RecordAcwTrace(int delta)
     {
         // Skip the two frames of this helper and its caller so the signature starts at the code that actually
@@ -4063,6 +4065,8 @@ public partial class PagedMMF : ResourceNode, IMemoryResource
         }
     }
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Diagnostic stack capture skips frames whose method metadata is unavailable.")]
     private static string CaptureStack()
     {
         var st = new StackTrace(2, false);

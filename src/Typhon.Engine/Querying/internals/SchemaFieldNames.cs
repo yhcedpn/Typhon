@@ -13,6 +13,8 @@ internal static class SchemaFieldNames<T>
     /// <summary>Member name → schema name, for the members whose schema name differs. Empty for most components.</summary>
     private static readonly Dictionary<string, string> Renamed = Build();
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2090",
+        Justification = "RegisterComponentFromAccessor<T> preserves all instance fields on registered components. Parsed predicates and schema names refer to these fields.")]
     private static Dictionary<string, string> Build()
     {
         var map = new Dictionary<string, string>();

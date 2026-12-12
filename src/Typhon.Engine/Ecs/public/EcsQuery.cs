@@ -619,6 +619,8 @@ public unsafe struct EcsQuery<TArchetype> where TArchetype : class
     /// The predicate the parsed <paramref name="branches"/> state, as a delegate: an OR of ANDs of <c>field op constant</c>, the field converted to the
     /// constant's type as C# converted it in the original comparison (the parser hands back the value in the comparison's operand type).
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "RegisterComponentFromAccessor<T> preserves all instance fields on registered components. Parsed predicates and schema names refer to these fields.")]
     private static Func<T, bool> CompileParsedPredicate<T>(FieldPredicate[][] branches) where T : unmanaged
     {
         var p = Expression.Parameter(typeof(T), "c");

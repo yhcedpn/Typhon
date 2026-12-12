@@ -1,5 +1,6 @@
 using JetBrains.Annotations;
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace Typhon.Schema.Definition;
@@ -32,7 +33,7 @@ public static class GeneratedSchemaRegistry
     /// </summary>
     /// <param name="componentType">The <c>[Component]</c> struct type the spec describes.</param>
     /// <param name="spec">The component's schema shape (identity, storage/durability defaults, ordered fields).</param>
-    public static void RegisterComponent(Type componentType, ComponentSchemaSpec spec)
+    public static void RegisterComponent([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type componentType, ComponentSchemaSpec spec)
     {
         ArgumentNullException.ThrowIfNull(componentType);
         Specs.AddOrUpdate(componentType, new SpecHolder { Spec = spec });

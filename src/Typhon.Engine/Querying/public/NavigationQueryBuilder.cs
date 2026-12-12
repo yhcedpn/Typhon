@@ -198,6 +198,8 @@ internal class NavigationQueryBuilder<TSource, TTarget> where TSource : unmanage
     }
 
     /// <summary>The archetype an <see cref="EntityLink{T}"/> FK field names (its <c>T</c>), or null when the field is not a link.</summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2090",
+        Justification = "RegisterComponentFromAccessor<T> preserves all instance fields on registered components. Parsed predicates and schema names refer to these fields.")]
     private static Type EntityLinkTarget(string fieldName)
     {
         var field = typeof(TSource).GetField(fieldName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
