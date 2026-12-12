@@ -21,7 +21,7 @@
         -->
         <InterceptorsNamespaces>$(InterceptorsNamespaces);Typhon.Generators.Generated</InterceptorsNamespaces>
         <IsAotCompatible Condition="'$(TargetFramework)' == 'net11.0'">true</IsAotCompatible>
-        <Features Condition="'$(TargetFramework)' == 'net11.0' and '$(TyphonRuntimeAsync)' != 'false'">$(Features);runtime-async=on</Features>
+        <Features Condition="'$(TargetFramework)' == 'net11.0' and '$(TyphonRuntimeAsync)' == 'true'">$(Features);runtime-async=on</Features>
     </PropertyGroup>
 
     <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
