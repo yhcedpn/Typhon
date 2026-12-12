@@ -121,10 +121,3 @@ and [Windows ETW scheduling](../feature-set/Profiler/offcpu-thread-scheduling.md
 reference the matching version of `Typhon.Diagnostics` and call `Typhon.Diagnostics.TyphonDiagnostics.Enable()`
 before starting the profiler. Enable the desired providers in the telemetry configuration. Leave this package out
 of native applications.
-
-## Runtime Async
-
-The .NET 11 engine, client and ASP.NET Core subscription transport can opt in to
-[Runtime Async](https://learn.microsoft.com/dotnet/core/whats-new/dotnet-11/runtime#runtime-async).
-To compare compiler behavior when building from source, pass `-p:TyphonRuntimeAsync=true` to `dotnet build`.
-This setting has no effect on prebuilt NuGet assemblies or the .NET Standard client target.
