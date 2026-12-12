@@ -46,12 +46,21 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $exe = if ($IsWindows) { 'Typhon.Aot.Demo.exe' } else { 'Typhon.Aot.Demo' }
           & "./samples/Typhon.Aot.Demo/bin/Release/net11.0/$env:RID/publish/$exe" --ticks 300
-      - name: Publish and start the subscription server
+      - name: Check WebSocket delivery on the JIT
+        env:
+          TYPHON__CORRELATION__ENABLED: 'true'
+        run: |
+          dotnet run --project test/Typhon.Subscriptions.E2EHost -c Release -- --check-websocket
+      - name: Publish and test the subscription server
+        env:
+          TYPHON__CORRELATION__ENABLED: 'true'
         run: |
           dotnet publish test/Typhon.Subscriptions.E2EHost -c Release -r $env:RID -p:TyphonNative=true -p:IlcTreatWarningsAsErrors=true -p:ILLinkTreatWarningsAsErrors=true
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $exe = if ($IsWindows) { 'Typhon.Subscriptions.E2EHost.exe' } else { 'Typhon.Subscriptions.E2EHost' }
           & "./test/Typhon.Subscriptions.E2EHost/bin/Release/net11.0/$env:RID/publish/$exe" --check-layouts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "./test/Typhon.Subscriptions.E2EHost/bin/Release/net11.0/$env:RID/publish/$exe" --check-websocket
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $output = '' | & "./test/Typhon.Subscriptions.E2EHost/bin/Release/net11.0/$env:RID/publish/$exe"
           if ($LASTEXITCODE -or !($output -match '^PORT [1-9][0-9]*$')) {

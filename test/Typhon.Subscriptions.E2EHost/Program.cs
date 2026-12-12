@@ -20,7 +20,7 @@ namespace Typhon.Subscriptions.E2EHost;
 /// </para>
 /// <para>
 /// Usage: <c>Typhon.Subscriptions.E2EHost [--port N] [--hz N]</c>. Port 0 (the default) binds an ephemeral one, which is what a test wants: two runs on one
-/// machine never collide. Run <c>Typhon.Subscriptions.E2EHost --check-layouts</c> separately to check the command and event binders without opening a port.
+/// machine never collide. Use <c>--check-layouts</c> for the binders alone or <c>--check-websocket</c> for a .NET client and an ASP.NET Core loopback host.
 /// </para>
 /// </remarks>
 public static class Program
@@ -59,10 +59,10 @@ public static class Program
             if (args is ["--check-layouts"])
             {
                 // Use separate worlds so the live SDK tests always see their original catalog.
-                Serve(Path.Combine(directory, nameof(LayoutChecks.Valid)), port, hz, LayoutChecks.Valid);
+                RunWorld(Path.Combine(directory, nameof(LayoutChecks.Valid)), hz, LayoutChecks.Valid);
                 try
                 {
-                    Serve(Path.Combine(directory, nameof(LayoutChecks.Invalid)), port, hz, LayoutChecks.Invalid);
+                    RunWorld(Path.Combine(directory, nameof(LayoutChecks.Invalid)), hz, LayoutChecks.Invalid);
                 }
                 catch (InvalidOperationException ex) when (ex.Message.Contains("ushort at offset 0", StringComparison.Ordinal))
                 {
@@ -72,7 +72,13 @@ public static class Program
                 throw new InvalidOperationException("The binder accepted a text with its length after the buffer.");
             }
 
-            Serve(directory, port, hz);
+            if (args is ["--check-websocket"])
+            {
+                RunWorld(directory, hz, run: runtime => WebSocketCheck.RunAsync(runtime, Kind).GetAwaiter().GetResult());
+                return 0;
+            }
+
+            RunWorld(directory, hz, run: runtime => Serve(runtime, port));
             return 0;
         }
         finally
@@ -88,7 +94,7 @@ public static class Program
         }
     }
 
-    private static void Serve(string directory, int port, int hz, Action<SubscriptionsRegistry> check = null)
+    private static void RunWorld(string directory, int hz, Action<SubscriptionsRegistry> declare = null, Action<TyphonRuntime> run = null)
     {
         Directory.CreateDirectory(directory);
         var services = new ServiceCollection();
@@ -135,14 +141,20 @@ public static class Program
         });
 
         Declare(runtime.Subscriptions);
-        check?.Invoke(runtime.Subscriptions);
+        declare?.Invoke(runtime.Subscriptions);
         runtime.Start();
-        if (check != null)
+        try
+        {
+            run?.Invoke(runtime);
+        }
+        finally
         {
             runtime.Shutdown();
-            return;
         }
+    }
 
+    private static void Serve(TyphonRuntime runtime, int port)
+    {
         var transport = new TcpSubscriptionTransport(new TcpSubscriptionOptions { Port = port });
         runtime.StartSubscriptionTransport(transport);
         try
@@ -157,7 +169,6 @@ public static class Program
         finally
         {
             transport.StopAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
-            runtime.Shutdown();
         }
     }
 
