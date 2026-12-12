@@ -12,6 +12,7 @@ on:
       - 'src/**/*.cs'
       - 'src/**/*.csproj'
       - 'samples/**'
+      - 'scripts/subscription-smoke-test.py'
       - 'doc/guide/example/Systems.cs'
       - 'test/Typhon.Subscriptions.E2EHost/**'
 
@@ -66,3 +67,10 @@ jobs:
           if ($LASTEXITCODE -or !($output -match '^PORT [1-9][0-9]*$')) {
             throw "Subscription host failed to start or shut down cleanly. $output"
           }
+      - name: Publish the NuGet server and client and replicate over TCP
+        run: |
+          foreach ($project in 'Protocol', 'Engine', 'Client', 'Subscriptions.AspNetCore') {
+            dotnet pack "src/Typhon.$project" -c Release -o artifacts -p:MinVerVersionOverride=1.0.0-smoke
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          python scripts/subscription-smoke-test.py artifacts --native $env:RID
