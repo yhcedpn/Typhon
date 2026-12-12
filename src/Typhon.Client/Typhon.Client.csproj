@@ -9,6 +9,7 @@
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <!-- Zero-warning policy, matching Typhon.Engine and Typhon.Profiler. -->
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <IsAotCompatible Condition="'$(TargetFramework)' == 'net11.0'">true</IsAotCompatible>
         <Features Condition="'$(TargetFramework)' == 'net11.0' and '$(TyphonRuntimeAsync)' != 'false'">$(Features);runtime-async=on</Features>
     </PropertyGroup>
 
