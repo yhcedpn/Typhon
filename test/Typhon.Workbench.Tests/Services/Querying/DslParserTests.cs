@@ -246,6 +246,18 @@ public sealed class DslParserTests
     }
 
     [Test]
+    public void Parse_LiteralsKeepTheirTypeAndBits()
+    {
+        var integer = DslParser.Parse("FROM A WHERE C.F == 9007199254740993");
+        var fraction = DslParser.Parse("FROM A WHERE C.F == -0.0");
+        var flag = DslParser.Parse("FROM A WHERE C.F == false");
+
+        Assert.That(integer.Spec.Where.Value, Is.TypeOf<long>().And.EqualTo(9007199254740993L));
+        Assert.That(BitConverter.DoubleToInt64Bits((double)fraction.Spec.Where.Value), Is.EqualTo(long.MinValue));
+        Assert.That(flag.Spec.Where.Value, Is.False);
+    }
+
+    [Test]
     public void Parse_WhereFloatLiteral_KeepsDouble()
     {
         var r = DslParser.Parse("FROM A WHERE C.F > 3.14");
