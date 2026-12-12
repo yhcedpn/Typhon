@@ -33,6 +33,7 @@ import tempfile
 import threading
 
 CONTRACTS_CS = r"""
+using System.Runtime.InteropServices;
 using Typhon.Protocol;
 
 namespace Smoke.Contracts;
@@ -41,6 +42,21 @@ namespace Smoke.Contracts;
 public partial struct Hello
 {
     [Codec(CodecKind.U16)] public ushort Value;
+}
+
+// The server only sees the contracts reference assembly. The private flag shifts Code from byte 2 to byte 4
+// when marshalled, even though the event is eight bytes in both layouts.
+[StructLayout(LayoutKind.Sequential, Size = 8)]
+public struct HiddenFlagEvent
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Flag
+    {
+        public bool Value;
+    }
+
+    private Flag _flag;
+    public ushort Code;
 }
 """
 
@@ -154,6 +170,20 @@ registry.Archetype<Mob>();                      // as its attributes declare it:
 registry.Command<Hello>(c => { });             // its fields as its attributes declare them
 registry.Command<Wave>(c => { });              // from the netstandard2.1 contracts library
 registry.Profile("world", p => p.World().Of<Mob>());
+if (args.Length == 2 && args[1] == "--check-layout")
+{
+    registry.Event<HiddenFlagEvent>(e => e.Broadcast().Field(m => m.Code, Codec.U16));
+    try
+    {
+        runtime.Start();
+    }
+    catch (InvalidOperationException ex) when (ex.Message.Contains("not blittable") || ex.Message.Contains("cannot be verified"))
+    {
+        Console.WriteLine("LAYOUT OK");
+        return;
+    }
+    throw new InvalidOperationException("The server accepted a hidden bool in an external event.");
+}
 runtime.Start();
 
 var tcp = new TcpSubscriptionTransport(new TcpSubscriptionOptions { Port = 0 });
@@ -362,6 +392,12 @@ def main():
             else:
                 run(["dotnet", "build", project_file, "-c", "Release", "-v", "quiet", "-nologo"], work)
                 commands[d] = ["dotnet", "run", "--project", project_file, "-c", "Release", "--no-build", "--"]
+
+        invalid = os.path.join(work, "invalid")
+        os.makedirs(invalid)
+        if "LAYOUT OK" not in probe([*commands["server"], invalid, "--check-layout"], work):
+            print("smoke: FAIL — the external event layout check failed", file=sys.stderr)
+            return 1
 
         data = os.path.join(work, "data")
         os.makedirs(data)
