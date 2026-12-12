@@ -102,7 +102,7 @@ public static class DslParser
 
         // Case-insensitive lookup. All DSL keywords (case-folded) — used so the lexer can re-classify identifiers as
         // keywords for the parser's keyword-aware branches without forcing the user into ALL CAPS.
-        private static readonly HashSet<string> Keywords = new(StringComparer.OrdinalIgnoreCase)
+        private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> Keywords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "FROM", "POLYMORPHIC", "EXACT",
             "WITH", "WITHOUT", "EXCLUDE",
@@ -114,7 +114,7 @@ public static class DslParser
             "ORDER", "BY", "ASC", "DESC",
             "SKIP", "TAKE",
             "AT", "REVISION", "HEAD", "TICK", "TIME",
-        };
+        }.GetAlternateLookup<ReadOnlySpan<char>>();
 
         public static List<Token> Tokenize(string src, List<ParseErrorDto> errors)
         {
@@ -256,22 +256,22 @@ public static class DslParser
                         i++;
                         column++;
                     }
-                    var idText = src[start..i];
-                    if (string.Equals(idText, "true", StringComparison.OrdinalIgnoreCase))
+                    var idText = src.AsSpan(start, i - start);
+                    if (idText.Equals("true", StringComparison.OrdinalIgnoreCase))
                     {
-                        tokens.Add(new Token(TokenKind.BoolLiteral, idText, startLine, startColumn, 1));
+                        tokens.Add(new Token(TokenKind.BoolLiteral, idText.ToString(), startLine, startColumn, 1));
                     }
-                    else if (string.Equals(idText, "false", StringComparison.OrdinalIgnoreCase))
+                    else if (idText.Equals("false", StringComparison.OrdinalIgnoreCase))
                     {
-                        tokens.Add(new Token(TokenKind.BoolLiteral, idText, startLine, startColumn, 0));
+                        tokens.Add(new Token(TokenKind.BoolLiteral, idText.ToString(), startLine, startColumn, 0));
                     }
-                    else if (Keywords.Contains(idText))
+                    else if (Keywords.TryGetValue(idText, out var keyword))
                     {
-                        tokens.Add(new Token(TokenKind.Keyword, idText.ToUpperInvariant(), startLine, startColumn));
+                        tokens.Add(new Token(TokenKind.Keyword, keyword, startLine, startColumn));
                     }
                     else
                     {
-                        tokens.Add(new Token(TokenKind.Identifier, idText, startLine, startColumn));
+                        tokens.Add(new Token(TokenKind.Identifier, idText.ToString(), startLine, startColumn));
                     }
                     continue;
                 }
@@ -411,15 +411,15 @@ public static class DslParser
         {
             var archetype = string.Empty;
             var polymorphic = true;
-            var with = new List<string>();
-            var without = new List<string>();
-            var exclude = new List<string>();
-            var enabled = new List<string>();
-            var disabled = new List<string>();
+            List<string> with = null;
+            List<string> without = null;
+            List<string> exclude = null;
+            List<string> enabled = null;
+            List<string> disabled = null;
             PredicateNodeDto where = null;
-            var select = new List<string>();
-            var spatial = new List<SpatialClauseDto>();
-            var navigate = new List<NavigateClauseDto>();
+            List<string> select = null;
+            List<SpatialClauseDto> spatial = null;
+            List<NavigateClauseDto> navigate = null;
             OrderByDto orderBy = null;
             var skip = 0;
             var take = DefaultTake;
@@ -443,27 +443,27 @@ public static class DslParser
                 if (IsKeyword("WITH"))
                 {
                     Consume();
-                    ParseComponentList(with);
+                    ParseComponentList(with ??= []);
                 }
                 else if (IsKeyword("WITHOUT"))
                 {
                     Consume();
-                    ParseComponentList(without);
+                    ParseComponentList(without ??= []);
                 }
                 else if (IsKeyword("EXCLUDE"))
                 {
                     Consume();
-                    ParseComponentList(exclude);
+                    ParseComponentList(exclude ??= []);
                 }
                 else if (IsKeyword("ENABLED"))
                 {
                     Consume();
-                    ParseComponentList(enabled);
+                    ParseComponentList(enabled ??= []);
                 }
                 else if (IsKeyword("DISABLED"))
                 {
                     Consume();
-                    ParseComponentList(disabled);
+                    ParseComponentList(disabled ??= []);
                 }
                 else if (IsKeyword("WHERE"))
                 {
@@ -477,7 +477,7 @@ public static class DslParser
                     // comma-separated dotted-identifier list as WITH/WITHOUT — each entry is a component typeName whose
                     // fields become result columns. Field-level selection is deferred (see query-console.md §13).
                     Consume();
-                    ParseComponentList(select);
+                    ParseComponentList(select ??= []);
                 }
                 else if (IsKeyword("SPATIAL"))
                 {
@@ -485,7 +485,7 @@ public static class DslParser
                     var clause = ParseSpatial();
                     if (clause != null)
                     {
-                        spatial.Add(clause);
+                        (spatial ??= []).Add(clause);
                     }
                 }
                 else if (IsKeyword("NAVIGATE"))
@@ -494,7 +494,7 @@ public static class DslParser
                     var clause = ParseNavigate();
                     if (clause != null)
                     {
-                        navigate.Add(clause);
+                        (navigate ??= []).Add(clause);
                     }
                 }
                 else if (IsKeyword("ORDER"))
@@ -534,15 +534,15 @@ public static class DslParser
             return new QuerySpecDto(
                 archetype,
                 polymorphic,
-                with.ToArray(),
-                without.ToArray(),
-                exclude.ToArray(),
-                enabled.ToArray(),
-                disabled.ToArray(),
+                with?.ToArray() ?? [],
+                without?.ToArray() ?? [],
+                exclude?.ToArray() ?? [],
+                enabled?.ToArray() ?? [],
+                disabled?.ToArray() ?? [],
                 where,
-                select.ToArray(),
-                spatial.ToArray(),
-                navigate.ToArray(),
+                select?.ToArray() ?? [],
+                spatial?.ToArray() ?? [],
+                navigate?.ToArray() ?? [],
                 orderBy,
                 skip,
                 take,
@@ -639,8 +639,13 @@ public static class DslParser
                 Error(Peek(), "Expected identifier.");
                 return null;
             }
-            var sb = new StringBuilder();
-            sb.Append(Consume().Text);
+            var first = Consume().Text;
+            if (Peek().Kind != TokenKind.Dot)
+            {
+                return first;
+            }
+
+            var sb = new StringBuilder(first);
             while (Peek().Kind == TokenKind.Dot && Peek(1).Kind == TokenKind.Identifier)
             {
                 Consume();                          // '.'
