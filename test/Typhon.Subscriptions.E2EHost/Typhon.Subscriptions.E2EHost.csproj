@@ -6,6 +6,7 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Exe</OutputType>
+    <PublishAot Condition="'$(TyphonNative)' == 'true'">true</PublishAot>
     <IsPackable>false</IsPackable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>15.0</LangVersion>
