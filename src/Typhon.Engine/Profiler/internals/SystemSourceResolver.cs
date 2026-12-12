@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Runtime.CompilerServices;
 
 namespace Typhon.Engine.Internals;
 
@@ -61,7 +62,8 @@ internal static class SystemSourceResolver
     /// Resolves the given delegate to <c>(filePath, line, methodName)</c>, or null when the PDB is unavailable or the method has no sequence points (purely
     /// synthesized methods, native, etc.).
     /// </summary>
-    public static (string FilePath, int Line, string MethodName)? Resolve(Delegate del) => del?.Method == null ? null : ResolveMethod(del.Method);
+    public static (string FilePath, int Line, string MethodName)? Resolve(Delegate del) =>
+        RuntimeFeature.IsDynamicCodeSupported && del?.Method is { } method ? ResolveMethod(method) : null;
 
     /// <summary>
     /// Resolves a class-based system (any <see cref="ISystem"/>) to the source location of its concrete
@@ -70,11 +72,12 @@ internal static class SystemSourceResolver
     /// </summary>
     [UnconditionalSuppressMessage("Trimming", "IL2075:'this' argument does not satisfy 'DynamicallyAccessedMembersAttribute' in call to target method",
         Justification = "A null MethodInfo is an expected, handled result. Annotating ISystem with DynamicallyAccessedMembers would force every user "
-            + "system type's full method table to be preserved in trimmed/AOT builds purely so the profiler can display a source line — a real size cost "
+            + "system type's full method table to be preserved in trimmed JIT builds purely so the profiler can display a source line — a real size cost "
             + "for a diagnostic nicety. When the trimmer removes the metadata, GetMethod returns null and the system simply has no Source row (#409).")]
     public static (string FilePath, int Line, string MethodName)? ResolveOverride(ISystem systemInstance, string methodName)
     {
-        if (systemInstance == null || string.IsNullOrEmpty(methodName))
+        // Native AOT has no IL method tokens to look up in a portable PDB.
+        if (!RuntimeFeature.IsDynamicCodeSupported || systemInstance == null || string.IsNullOrEmpty(methodName))
         {
             return null;
         }
@@ -227,16 +230,16 @@ internal static class SystemSourceResolver
     }
 
     [UnconditionalSuppressMessage("SingleFile", "IL3000:Avoid accessing Assembly file path when publishing as a single file",
-        Justification = "Empty is an expected, handled result. Assembly.Location returns \"\" under single-file/Native AOT; the code then tries "
+        Justification = "Empty is an expected, handled result. Assembly.Location returns \"\" in a single-file host. The code then tries "
             + "Module.FullyQualifiedName, then the filesystem search, and finally returns NoSequencePoints — the same graceful degradation as an "
             + "assembly shipped without a PDB. Source attribution is a best-effort profiler nicety, never a correctness dependency (#409).")]
     [UnconditionalSuppressMessage("SingleFile", "IL3002:Avoid calling members annotated with 'RequiresAssemblyFilesAttribute' when publishing as a single file",
-        Justification = "Module.FullyQualifiedName returns \"<Unknown>\" under single-file/Native AOT, which fails the File.Exists guard below and falls "
+        Justification = "Module.FullyQualifiedName returns \"<Unknown>\" in a single-file host, which fails the File.Exists guard below and falls "
             + "through to the graceful no-source path. See the IL3000 justification.")]
     private static MetadataReaderProvider OpenPdb(Module module)
     {
         // Fast path: standard dotnet hosts publish a real path via Assembly.Location or Module.FullyQualifiedName. Try those first.
-        // Under single-file / Native AOT both are unavailable by design — see the suppressions above; the resolver degrades to "no source row".
+        // A single-file host can lack both paths. The resolver degrades to "no source row".
         var asmPath = module.Assembly.Location;
         if (string.IsNullOrEmpty(asmPath) || !File.Exists(asmPath))
         {
