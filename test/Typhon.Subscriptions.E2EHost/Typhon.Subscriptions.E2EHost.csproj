@@ -2,7 +2,7 @@
   <!-- The live server the client SDKs' end-to-end tests connect to (design/Subscriptions/07 § 7, 13 § 7): a small deterministic world served over
        TCP, with every kind of block a client applies — moving and static archetypes, change groups, an onEnter field, events, and a command the
        host echoes back as an event. A console, not a test project: the native SDK's live test drives it from outside, and the TypeScript suite
-       will too. It asserts nothing itself. -->
+       will too. The standalone layout check runs without a listener or a client. -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Exe</OutputType>

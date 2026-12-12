@@ -1,18 +1,23 @@
 ---
 uid: guide-native-aot
-title: Native AOT
-description: Publish a .NET 11 Typhon host with statically registered schemas and verify its native executable.
+title: 'Publishing with Native AOT'
+description: 'Take the world shard from the guide through a native publish, check the reopened database and bind a custom subscription message.'
 ---
 
-# Native AOT
+# Publishing with Native AOT
 
-Use Native AOT for an embedded engine whose component types, archetypes and message contracts are known at build time.
-Keep the CLI, Workbench and hosts that load arbitrary schema assemblies on the JIT runtime.
+In [chapter 1](01-first-app.md) you built a world shard. You know the character's components, the archetypes
+and the systems when you ship it. That's a good fit for **Native AOT** — the .NET SDK compiles the app and
+the engine into a native executable for one platform.
+
+The key question is **when do you learn the schema?** If a user picks an assembly after the process starts,
+as they can in the [Workbench](../tools/workbench/index.md), keep that host on the JIT runtime. You can still
+use it to inspect a database written by your native server.
 
 ## Build the host
 
-Reference `Typhon` in the application and keep its source generators enabled. Put the following properties in the
-executable project. Applying `PublishAot` to the entire solution also targets the .NET Standard compiler extensions.
+Keep the [`Typhon` package](packages.md) and its source generators enabled. Put these properties in the
+**executable** project. Setting `PublishAot` on the entire solution would also target the .NET Standard compiler extensions.
 
 ```xml
 <PropertyGroup>
@@ -22,34 +27,63 @@ executable project. Applying `PublishAot` to the entire solution also targets th
 </PropertyGroup>
 ```
 
-The generated module initializer registers components and archetypes. For explicit registration use
-`DatabaseEngine.RegisterArchetype<T>()`. When a schema assembly cannot reference the engine, the host must call
-`DatabaseEngine.RegisterComponentCollectionFactory<T>()` for each collection element type before opening the database.
+Install the [native toolchain](https://learn.microsoft.com/dotnet/core/deploying/native-aot/) for your platform.
+From the app directory, publish for the machine you're building on. For example, on x64 Linux run
 
-The trimmer cannot infer every nested type reached through reflection. If a custom struct is inspected recursively,
-preserve its instance fields, including private fields, with `DynamicDependency` on a reachable method.
-Use `Utf8Text64` or `Utf8Text256` for subscription messages. Custom inline text layouts need separate native
-validation because runtime marshalling metadata can be missing even when the publish step succeeds.
+```sh
+dotnet publish -c Release -r linux-x64
+```
+
+Run the executable under `bin/Release/net11.0/linux-x64/publish/`. On x64 Windows use `win-x64` in both places.
+Test a real write, a query and a reopen. A publish can succeed even when the runtime lacks layout information for a field.
+
+## What the generator can see
+
+The generated module initializer registers [components and archetypes](02-modeling.md) before your code runs.
+If you register an archetype yourself, use `DatabaseEngine.RegisterArchetype<T>()`. For a schema assembly that
+references only the schema definitions, call `DatabaseEngine.RegisterComponentCollectionFactory<T>()` in the
+host for each collection **element** type before opening the database.
+
+For [subscriptions](07-subscriptions.md), the built-in `Utf8Text64` and `Utf8Text256` work out of the box. Suppose
+you've defined a smaller `ChatText` implementing `IInlineUtf8Text`. The command and event binders expect a
+`ushort` byte count at offset zero followed by exactly `Capacity` bytes. Swapping those fields leaves the size
+unchanged but the binder would read the first two bytes of your message as its length. Typhon checks that offset
+at startup and rejects the reversed layout.
+
+When the generator sees a concrete `Command<Say>` or `Event<Said>` call, it registers accessible custom text
+fields and preserves the fields of nested structs it can name. If you hide the concrete message behind a generic
+helper, register the text type yourself before starting the runtime.
+
+```csharp
+SubscriptionsRegistry.RegisterInlineText<ChatText>();
+```
+
+If a nested type is private to a containing type or only discovered indirectly, preserve its public and non-public
+instance fields with `DynamicDependency` on a reachable method. Check each such declaration in the published app.
 
 ## Verify the executable
 
-Install the [Native AOT build prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
-for the host platform. Run these commands from the repository root with PowerShell 7 on a supported x64 host.
+From a repository checkout you can run the guide's systems under both runtimes. In PowerShell 7 on an x64 host run
 
 ```powershell
 ./scripts/aot-compare.ps1 -Runs 3 -Ticks 300
 $rid = [System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
 dotnet publish test/Typhon.Subscriptions.E2EHost -c Release -r $rid -p:TyphonNative=true
+$hostDir = "test/Typhon.Subscriptions.E2EHost/bin/Release/net11.0/$rid/publish"
+$exe = if ($IsWindows) { 'Typhon.Subscriptions.E2EHost.exe' } else { 'Typhon.Subscriptions.E2EHost' }
+& "$hostDir/$exe" --check-layouts
 ```
 
 The script runs the same workload under JIT and Native AOT. It checks transactions, indexed and spatial queries,
 pending writes, scheduled systems and persistence after reopening the database. Use longer runs to study sustained
-throughput. The subscription host prints `PORT` and its bound port when ready, then shuts down on standard-input EOF.
-Exercise your own schemas and query paths in the published binary before deployment.
+throughput. The second check binds a twelve-byte text in a command and an event, then verifies that the reversed
+layout is rejected. Without `--check-layouts`, the same host prints `PORT` and its bound port, then serves
+clients until you close standard input.
 
 ## Profiling
 
-The engine includes the base profiler. For EventPipe CPU sampling and Windows ETW scheduling in a JIT application,
+The engine includes the [base profiler](06-operating.md#the-profiler). For [EventPipe CPU sampling](../feature-set/Profiler/cpu-sampling-calltree.md)
+and [Windows ETW scheduling](../feature-set/Profiler/offcpu-thread-scheduling.md) in a JIT application,
 reference the matching version of `Typhon.Diagnostics` and call `Typhon.Diagnostics.TyphonDiagnostics.Enable()`
 before starting the profiler. Enable the desired providers in the telemetry configuration. Leave this package out
 of native applications.

@@ -20,7 +20,7 @@ namespace Typhon.Subscriptions.E2EHost;
 /// </para>
 /// <para>
 /// Usage: <c>Typhon.Subscriptions.E2EHost [--port N] [--hz N]</c>. Port 0 (the default) binds an ephemeral one, which is what a test wants: two runs on one
-/// machine never collide.
+/// machine never collide. Run <c>Typhon.Subscriptions.E2EHost --check-layouts</c> separately to check the command and event binders without opening a port.
 /// </para>
 /// </remarks>
 public static class Program

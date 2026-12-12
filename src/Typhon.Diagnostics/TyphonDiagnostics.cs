@@ -29,8 +29,7 @@ public static class TyphonDiagnostics
     }
 
     /// <summary>
-    /// Installs the CPU-sampler, <c>.nettrace</c> parser and ETW scheduling-pump providers into the engine's diagnostics hooks. Idempotent and
-    /// thread-safe; subsequent calls are no-ops.
+    /// Installs the CPU sampler, trace parser and ETW scheduling providers. Registration is thread-safe and idempotent.
     /// </summary>
     public static void Enable() { } // The explicit type initializer serializes registration across callers.
 }
