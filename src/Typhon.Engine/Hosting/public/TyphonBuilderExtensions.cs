@@ -447,9 +447,7 @@ public static class ServiceCollectionExtensions
         }
     }
 
-    // TO flows into IOptions<TO>, whose type parameter carries [DynamicallyAccessedMembers(PublicParameterlessConstructor)]. Propagating the
-    // annotation here (and on CreatePagedMemoryMappedFile / EnsureFileDeleted below) is what lets the trimmer prove the options type's ctor is
-    // preserved — IL2091 otherwise. Zero runtime cost: DAM is metadata consumed by the trimmer/ILC, never by the JIT. (#409)
+    // Preserve the public parameterless constructor required by IOptions<TO> through each generic helper.
     private static IServiceCollection AddPagedMMF<TS, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TO>(
         this IServiceCollection services,
         ServiceLifetime lifetime,

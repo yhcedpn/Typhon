@@ -328,10 +328,7 @@ internal static class ExpressionParser
             }
         }
 
-        // Fallback: compile and invoke (handles complex nested expressions). Expression.Lambda(...).Compile() is RequiresDynamicCode; the
-        // RuntimeFeature.IsDynamicCodeSupported guard is a recognised FeatureGuard, so ILC silences IL3050 and drops the branch from native builds, while
-        // the JIT folds it to a constant on CoreCLR. The two fast paths above (literal constant, closure-captured field/property) already cover every
-        // predicate shape the engine's own tests and samples produce; this only catches arbitrary computed sub-expressions. #409
+        // Only CoreCLR can compile the remaining expressions. The paths above handle literals and captured values.
         if (!RuntimeFeature.IsDynamicCodeSupported)
         {
             throw new NotSupportedException(

@@ -120,13 +120,7 @@ internal static class SystemSourceResolver
         }
         catch (InvalidOperationException)
         {
-            // Native AOT: "There is no metadata token available for the given member." The IL metadata tokens this resolver maps to PDB sequence points
-            // simply do not exist in a natively-compiled image — reflection returns a synthesized MethodInfo with no token. This is NOT a trim/AOT analyzer
-            // finding (MetadataToken carries no Requires*/DAM annotation, so the analyzers are silent about it); it surfaced only by running the published
-            // binary, and it was a hard crash on the MAINLINE TyphonRuntime.Create path, not a degraded profiler feature. #409
-            //
-            // Source attribution is best-effort by contract — an assembly with no PDB already lands here — so returning null restores the documented
-            // behaviour: the system has no Source row. Caught narrowly rather than with a blanket catch so a genuine PDB bug still surfaces.
+            // Synthesized methods can lack a metadata token. Leave their source location unset, just as for missing PDBs.
             return null;
         }
 

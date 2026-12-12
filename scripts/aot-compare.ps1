@@ -5,7 +5,7 @@
 # (schema registration, MVCC, WAL, indexed/scan/spatial queries, tick DAG, durability) in that configuration.
 #
 #   ./scripts/aot-compare.ps1                  # 300 ticks  — warm-up-dominated regime
-#   ./scripts/aot-compare.ps1 -Ticks 3000      # 3000 ticks — steady state; the honest throughput comparison
+#   ./scripts/aot-compare.ps1 -Ticks 3000      # 3000 ticks — longer run with tiered JIT warm-up
 #   ./scripts/aot-compare.ps1 -Runs 5
 #
 # Install the native toolchain for your host. Short runs emphasize warm-up. Compare sustained throughput with longer runs.
@@ -38,7 +38,7 @@ if ($LASTEXITCODE) { throw "Native publish failed" }
 $binary = if ($Rid -like "win-*") { "Typhon.Aot.Demo.exe" } else { "Typhon.Aot.Demo" }
 $aotExe = Join-Path $repo "samples/Typhon.Aot.Demo/bin/$Configuration/net11.0/$Rid/publish/$binary"
 if (-not (Test-Path $aotExe)) { throw "native binary not found at $aotExe" }
-Write-Host ("native binary: {0:N1} MB" -f ((Get-Item $aotExe).Length / 1MB))
+Write-Host ("native binary: {0:N1} MiB" -f ((Get-Item $aotExe).Length / 1MB))
 
 function Invoke-Variant {
     param([string]$Tag, [string[]]$Cmd, [int]$Index)

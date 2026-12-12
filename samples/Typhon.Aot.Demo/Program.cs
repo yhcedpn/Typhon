@@ -1,16 +1,5 @@
-// Typhon.Aot.Demo — the #409 Native AOT proof and JIT-vs-AOT measurement harness.
-//
-// ONE program, published two ways, running the SAME workload:
-//     dotnet run     -c Release -p:PublishAot=false --project samples/Typhon.Aot.Demo -- --json out/jit.json
-//     dotnet publish -c Release -r win-x64 samples/Typhon.Aot.Demo   →  Typhon.Aot.Demo.exe --json out/aot.json
-//
-// Every phase is timed with the same Stopwatch code in both builds, and every phase ASSERTS its result, so "it ran"
-// and "it produced the right answers" are the same check. A native binary that silently skipped the spatial index or
-// lost the reopened wallet would fail here rather than print a cheerful banner.
-//
-// The workload is the guide's arc, made deterministic: deploy a shard, transact (commit / rollback / snapshot),
-// query it four ways (indexed, scan, spatial, read-your-own-writes over pending spawns), tick a six-system DAG,
-// destroy a faction, then close and REOPEN to verify each storage mode came back as designed.
+// Run the guide's systems against the same shard on CoreCLR and Native AOT (#409).
+// scripts/aot-compare.ps1 builds both variants and compares their results.
 
 using System;
 using System.Collections.Generic;
@@ -63,10 +52,7 @@ long updates = 0;
 double activeMs = 0;
 int sampledTicks = 0;
 
-// ══════════════════════════════════════════════════════════════════════════════
-// Phase 1 — open. Under AOT this is the moment of truth for the generated [ModuleInitializer] registration barrier:
-// every [Archetype] and [Component] in the referenced schema assembly must have registered itself with no reflection.
-// ══════════════════════════════════════════════════════════════════════════════
+// Open the database after the schema assembly's module initializer has registered the archetypes.
 var swOpen = Stopwatch.StartNew();
 var dbe = OpenEngine(dbDirectory);
 swOpen.Stop();
@@ -78,10 +64,8 @@ using (var tx = dbe.CreateQuickTransaction())
     Check(tx.Query<Character>().Count() == 0, "archetype resolved through the generated registration barrier (fresh database, 0 entities)");
 }
 
-// ══════════════════════════════════════════════════════════════════════════════
-// Phase 2 — deploy the shard. Exercises the spawn path, cluster storage, WAL, and the mixed storage modes
+// Deploy the shard. Exercises the spawn path, cluster storage, WAL, and the mixed storage modes
 // (Versioned Wallet / SingleVersion Transform+Bounds+Ham+Faction / Transient Intent).
-// ══════════════════════════════════════════════════════════════════════════════
 var swSpawn = Stopwatch.StartNew();
 using (var tx = dbe.CreateQuickTransaction())
 {
@@ -124,21 +108,25 @@ using (var tx = dbe.CreateQuickTransaction())
 
 dbe.WriteTickFence(1);   // enters the new characters into the spatial grid
 
-// ══════════════════════════════════════════════════════════════════════════════
-// Phase 3 — transactions: durable commit, rollback, snapshot isolation.
-// ══════════════════════════════════════════════════════════════════════════════
+// Check commit, rollback and snapshot isolation.
 var swTx = Stopwatch.StartNew();
 using (var uow = dbe.CreateUnitOfWork(DurabilityMode.GroupCommit))
 using (var tx = uow.CreateTransaction())
 {
-    var entity = tx.OpenMut(probe);    var wallet = entity.Read(Character.Wallet);    wallet.Credits += 40;    entity.Set(Character.Wallet, wallet);
+    var entity = tx.OpenMut(probe);
+    var wallet = entity.Read(Character.Wallet);
+    wallet.Credits += 40;
+    entity.Set(Character.Wallet, wallet);
     tx.Commit();
 }
 creditsAfterCommit = ReadCredits(dbe, probe);
 
 using (var tx = dbe.CreateQuickTransaction())
 {
-    var entity = tx.OpenMut(probe);    var wallet = entity.Read(Character.Wallet);    wallet.Credits += 5000;    entity.Set(Character.Wallet, wallet);
+    var entity = tx.OpenMut(probe);
+    var wallet = entity.Read(Character.Wallet);
+    wallet.Credits += 5000;
+    entity.Set(Character.Wallet, wallet);
     tx.Rollback();
 }
 creditsAfterRollback = ReadCredits(dbe, probe);
@@ -164,11 +152,7 @@ Check(creditsAfterCommit == StartingCredits + 40, $"committed write is visible (
 Check(creditsAfterRollback == StartingCredits + 40, $"rolled-back write left no trace ({creditsAfterRollback} credits)");
 Check(snapshotHeld, "read-only transaction held its MVCC snapshot across a concurrent commit");
 
-// ══════════════════════════════════════════════════════════════════════════════
-// Phase 4 — queries. WhereField is the interesting one under AOT: it takes an Expression<Func<T,bool>>, which is
-// exactly the shape that cannot be Compile()d without dynamic code. The engine parses it into its own predicate AST
-// for the indexed scan; the pending-spawn read-your-own-writes probe below forces the OTHER half of that path.
-// ══════════════════════════════════════════════════════════════════════════════
+// Exercise indexed, scan and spatial queries on the same committed state.
 var swQuery = Stopwatch.StartNew();
 using (var tx = dbe.CreateQuickTransaction())
 {
@@ -183,9 +167,7 @@ Check(imperialsBefore > 0, $"indexed query (WhereField on a SingleVersion compon
 Check(woundedCount > 0, $"scan query returned {woundedCount:N0} wounded characters");
 Check(nearCount > 0, $"spatial query (WhereNearby) returned {nearCount:N0} characters near the shard centre");
 
-// Read-your-own-writes over PENDING spawns: entities spawned in this uncommitted transaction have no index entries,
-// so WhereField must evaluate the predicate against them directly. On CoreCLR that path historically ran a compiled
-// expression delegate; a Native AOT build has to reach the same answer without emitting code.
+// Pending spawns have no index entries. Evaluate the parsed predicate against each pending entity.
 var swPending = Stopwatch.StartNew();
 using (var tx = dbe.CreateQuickTransaction())
 {
@@ -208,11 +190,7 @@ swPending.Stop();
 phases.Add(("pending_spawn_readback", swPending.Elapsed.TotalMilliseconds));
 Check(pendingMatches == 33, $"read-your-own-writes over pending spawns matched {pendingMatches} (expected 33)");
 
-// ══════════════════════════════════════════════════════════════════════════════
-// Phase 5 — the tick loop: a six-system DAG across two phases, parallel dispatch, per-tick transactions.
-// This is the throughput number that actually distinguishes JIT from AOT, because it is the only phase dominated by
-// steady-state optimized code rather than one-shot setup.
-// ══════════════════════════════════════════════════════════════════════════════
+// Run the guide's six systems and collect the retained tick window.
 EcsView<Character> characters;
 using (var tx = dbe.CreateQuickTransaction())
 {
@@ -257,10 +235,7 @@ using (var tx = dbe.CreateQuickTransaction())
     Check(Math.Abs(moverPos.X - startX) > 0.001f, $"the simulation actually moved entities ({startX:F1} → {moverPos.X:F1})");
 }
 
-// ══════════════════════════════════════════════════════════════════════════════
-// Phase 6 — destroy a faction, then close and reopen. The reopen is the durability claim: the process exits the
-// engine entirely and comes back to the same file.
-// ══════════════════════════════════════════════════════════════════════════════
+// Destroy a faction, close the database and check each storage mode after reopening.
 var swDestroy = Stopwatch.StartNew();
 using (var tx = dbe.CreateQuickTransaction())
 {
@@ -304,9 +279,7 @@ using (var reopened = OpenEngine(dbDirectory))
     Check(intent.Target.X == 0 && intent.Target.Y == 0, "Transient component was reset on reopen, as designed");
 }
 
-// ══════════════════════════════════════════════════════════════════════════════
 // Report
-// ══════════════════════════════════════════════════════════════════════════════
 var totalMs = Stopwatch.GetElapsedTime(processStart).TotalMilliseconds;
 var allocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - allocatedAtStart;
 var entitiesPerTick = sampledTicks > 0 ? (double)updates / sampledTicks : 0;
@@ -323,7 +296,7 @@ Console.WriteLine($"  {"TOTAL (in-process)",-24} {totalMs,10:F2} ms");
 Console.WriteLine();
 Console.WriteLine($"tick cost: p50 {tickP50:F3} ms   p99 {tickP99:F3} ms   entities/tick {entitiesPerTick:N0}");
 Console.WriteLine($"active throughput: {updatesPerSecond / 1e6:F2}M entity-updates/sec over {sampledTicks} retained ticks");
-Console.WriteLine($"peak working set: {peakWorkingSetMb:F1} MB");
+Console.WriteLine($"peak working set: {peakWorkingSetMb:F1} MiB");
 Console.WriteLine();
 
 if (failures.Count == 0)
