@@ -1,0 +1,30 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <LangVersion>15.0</LangVersion>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <Nullable>disable</Nullable>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <!-- The types moved here keep their original `Typhon.Engine.Internals` namespace and internal accessibility; they reach engine internals through
+             the InternalsVisibleTo("Typhon.Diagnostics") friend declaration in the engine's AssemblyInfo.cs. CS1591 is off because none of this is public
+             API surface that the published reference documents. -->
+        <NoWarn>$(NoWarn);CS1591</NoWarn>
+        <Description>Optional EventPipe CPU sampling and Windows ETW scheduling providers for Typhon.</Description>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Typhon.Engine\Typhon.Engine.csproj" />
+        <!-- Schema.Definition and Profiler are PrivateAssets="all" on the engine, so they do not flow transitively (#427) — reference directly. -->
+        <ProjectReference Include="..\Typhon.Profiler\Typhon.Profiler.csproj" PrivateAssets="all" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- The two AOT-hostile packages. This project is the ONLY place in the solution that references them. -->
+        <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" />
+        <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
+        <PackageReference Include="JetBrains.Annotations" PrivateAssets="all" />
+    </ItemGroup>
+
+</Project>
