@@ -530,11 +530,9 @@ internal static class CodecPairing
     /// <param name="elementType">The element type.</param>
     /// <param name="where">Names the collection in a refusal.</param>
     /// <returns>The element's catalog fields, in declaration order; canonicalization sorts them.</returns>
-    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "The generated RegisterComponentCollectionFactory<T> preserves the element fields. GenericTypeArguments loses their annotation.")]
     public static CatalogField[] ElementFields(Type elementType, string where)
     {
-        var members = elementType.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+        var members = ComponentLayout.WithFields(elementType).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
         if (members.Length == 0)
         {
             throw new InvalidOperationException($"{where} collects {elementType.Name}, which has no public field to send.");

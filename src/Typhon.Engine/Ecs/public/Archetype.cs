@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using JetBrains.Annotations;
 
@@ -71,7 +72,7 @@ public abstract class Archetype<TSelf> where TSelf : Archetype<TSelf>
     /// <summary>
     /// Declare a component for this archetype. Must be called as a static field initializer.
     /// </summary>
-    protected static Comp<T> Register<T>() where T : unmanaged => ArchetypeRegistry.DeclareComponent<TSelf, T>();
+    protected static Comp<T> Register<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>() where T : unmanaged => ArchetypeRegistry.DeclareComponent<TSelf, T>();
 }
 
 /// <summary>

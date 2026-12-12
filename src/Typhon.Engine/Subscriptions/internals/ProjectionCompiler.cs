@@ -919,11 +919,9 @@ internal static class ProjectionCompiler
     /// <c>T</c>. A <see cref="bool"/> or <see cref="char"/> element field is refused: its marshalled width differs from its width in the buffer, so its
     /// offset could not be trusted — the rule a command struct follows for the same reason.
     /// </summary>
-    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075",
-        Justification = "RegisterComponentCollectionFactory<T> roots these element fields before projection compilation.")]
     private static CompiledCollection CompileCollection(string archetype, string field, Type collectionType, CatalogCodec codec)
     {
-        var elementType = CodecPairing.CollectionElementOf(collectionType);
+        var elementType = ComponentLayout.WithFields(CodecPairing.CollectionElementOf(collectionType));
         var where = $"Archetype '{archetype}' collection '{field}'";
         var declared = codec.Element?.Fields ?? [];
 

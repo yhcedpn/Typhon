@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -17,7 +18,7 @@ namespace Typhon.Engine;
 /// </remarks>
 /// <typeparam name="TSource">Source component holding the foreign-key field.</typeparam>
 /// <typeparam name="TTarget">Target component referenced by the foreign key.</typeparam>
-internal class NavigationQueryBuilder<TSource, TTarget> where TSource : unmanaged where TTarget : unmanaged
+internal class NavigationQueryBuilder<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] TSource, TTarget> where TSource : unmanaged where TTarget : unmanaged
 {
     private readonly DatabaseEngine _dbe;
     private readonly string _fkFieldName;
@@ -198,8 +199,6 @@ internal class NavigationQueryBuilder<TSource, TTarget> where TSource : unmanage
     }
 
     /// <summary>The archetype an <see cref="EntityLink{T}"/> FK field names (its <c>T</c>), or null when the field is not a link.</summary>
-    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2090",
-        Justification = "RegisterComponentFromAccessor<T> preserves all instance fields on registered components. Parsed predicates and schema names refer to these fields.")]
     private static Type EntityLinkTarget(string fieldName)
     {
         var field = typeof(TSource).GetField(fieldName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);

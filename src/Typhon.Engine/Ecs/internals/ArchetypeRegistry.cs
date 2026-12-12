@@ -194,7 +194,7 @@ internal static class ArchetypeRegistry
     /// Declare a component for an archetype. Called from <see cref="Archetype{TSelf}.Register{T}"/>.
     /// Assigns or reuses a ComponentTypeId and records the pending slot.
     /// </summary>
-    internal static Comp<T> DeclareComponent<TArchetype, T>() where T : unmanaged
+    internal static Comp<T> DeclareComponent<TArchetype, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>() where T : unmanaged
     {
         // Serialise concurrent registrations (parallel test fixtures / Workbench ALCs declare components from separate threads). Reentrant.
         using var scopeLock = RegistrationLock.EnterScope();
@@ -1219,8 +1219,6 @@ internal static class ArchetypeRegistry
     /// Name of the first field carrying a UNIQUE <c>[Index]</c> (<c>AllowMultiple</c> false), or <see langword="null"/> when the component has none.
     /// <c>[SpatialIndex]</c> is a different attribute and never matches. Same reflection shape as <see cref="BuildCascadeGraph"/>.
     /// </summary>
-    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "RegisterComponentFromAccessor<T> roots public and private component fields. The component Type table loses that annotation.")]
     private static string UniqueIndexFieldOf(Type compType)
     {
         if (compType == null)
@@ -1228,7 +1226,7 @@ internal static class ArchetypeRegistry
             return null;
         }
 
-        foreach (var field in compType.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+        foreach (var field in ComponentLayout.WithFields(compType).GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
         {
             var indexAttr = field.GetCustomAttribute<IndexAttribute>();
             if (indexAttr != null && !indexAttr.AllowMultiple)
@@ -1264,8 +1262,6 @@ internal static class ArchetypeRegistry
     /// Scan all registered archetypes' component fields for [Index(OnParentDelete = Delete)] on EntityLink fields.
     /// Build CascadeTargets on parent archetypes.
     /// </summary>
-    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2065",
-        Justification = "Components in the slot array are rooted by RegisterComponentFromAccessor<T>. Type arrays cannot carry member annotations.")]
     private static void BuildCascadeGraph(Dictionary<ArchetypeMetadata, List<CascadeTarget>> targets,
         Dictionary<ArchetypeMetadata, List<(byte Slot, int FieldOffset)>> fks)
     {
@@ -1285,7 +1281,7 @@ internal static class ArchetypeRegistry
                 }
 
                 // Scan fields for EntityLink<T> with [Index(OnParentDelete = Delete)]
-                foreach (var field in compType.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                foreach (var field in ComponentLayout.WithFields(compType).GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
                 {
                     var indexAttr = field.GetCustomAttribute<IndexAttribute>();
                     if (indexAttr == null || indexAttr.OnParentDelete == CascadeAction.None)
