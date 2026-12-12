@@ -11,10 +11,14 @@ and the systems when you ship it. That's a good fit for **Native AOT** — the .
 the engine into a native executable for one platform.
 
 The key question is **when do you learn the schema?** If a user picks an assembly after the process starts,
-as they can in the [Workbench](../tools/workbench/index.md), keep that host on the JIT runtime. You can still
-use it to inspect a database written by your native server.
+as they can in the [Workbench](../tools/workbench/index.md) or the Shell, keep that host on the JIT runtime
+and leave trimming off. You can still use it to inspect a database written by your native server.
 
 ## Build the host
+
+The engine, schema definitions, profiler, protocol, client and both ASP.NET Core integrations run the AOT,
+trimming and single-file analyzers on .NET 11. These checks run when the libraries build. Your host decides
+how to publish the application.
 
 Keep the [`Typhon` package](packages.md) and its source generators enabled. Put these properties in the
 **executable** project. Setting `PublishAot` on the entire solution would also target the .NET Standard compiler extensions.
@@ -51,8 +55,13 @@ unchanged but the binder would read the first two bytes of your message as its l
 at startup and rejects the reversed layout.
 
 When the generator sees a concrete `Command<Say>` or `Event<Said>` call, it registers accessible custom text
-fields and preserves the fields of nested structs it can name. If you hide the concrete message behind a generic
-helper, register the text type yourself before starting the runtime.
+fields and preserves the fields of nested structs it can name. For layouts it can inspect in full, it also
+records whether an event can be read by offset and whether a nested component or collection element holds
+a `String1024`. Both checks include private fields. A reference assembly can omit those fields, so Typhon
+checks incomplete layouts at startup.
+
+If you hide the concrete message behind a generic helper, register the text type yourself before starting
+the runtime.
 
 ```csharp
 SubscriptionsRegistry.RegisterInlineText<ChatText>();
@@ -72,17 +81,25 @@ dotnet publish test/Typhon.Subscriptions.E2EHost -c Release -r $rid -p:TyphonNat
 $hostDir = "test/Typhon.Subscriptions.E2EHost/bin/Release/net11.0/$rid/publish"
 $exe = if ($IsWindows) { 'Typhon.Subscriptions.E2EHost.exe' } else { 'Typhon.Subscriptions.E2EHost' }
 & "$hostDir/$exe" --check-layouts
+& "$hostDir/$exe" --check-websocket
 ```
 
 The script runs the same workload under JIT and Native AOT. It checks transactions, indexed and spatial queries,
 pending writes, scheduled systems and persistence after reopening the database. Use longer runs to study sustained
-throughput. The second check binds a twelve-byte text in a command and an event, then verifies that the reversed
-layout is rejected. Without `--check-layouts`, the same host prints `PORT` and its bound port, then serves
-clients until you close standard input.
+throughput.
+
+- `--check-layouts` binds a twelve-byte text in a command and an event. It rejects both the reversed text
+  and an event whose nested `bool` shifts the next field without changing the size of the event.
+- `--check-websocket` starts Kestrel on loopback, compares its HTTP catalog with the running world's catalog
+  and waits for the .NET client to apply three subscription frames.
+
+With no arguments the host prints `PORT` and its bound TCP port, then serves clients until you close standard input.
 
 ## Profiling
 
-The engine includes the [base profiler](06-operating.md#the-profiler). For [EventPipe CPU sampling](../feature-set/Profiler/cpu-sampling-calltree.md)
+The engine includes the [base profiler](06-operating.md#the-profiler). Native builds skip the portable PDB
+lookup that maps a registered system's IL method token to a source line in the Workbench.
+For [EventPipe CPU sampling](../feature-set/Profiler/cpu-sampling-calltree.md)
 and [Windows ETW scheduling](../feature-set/Profiler/offcpu-thread-scheduling.md) in a JIT application,
 reference the matching version of `Typhon.Diagnostics` and call `Typhon.Diagnostics.TyphonDiagnostics.Enable()`
 before starting the profiler. Enable the desired providers in the telemetry configuration. Leave this package out

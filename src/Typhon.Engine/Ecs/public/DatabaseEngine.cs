@@ -3520,10 +3520,8 @@ public partial class DatabaseEngine : ResourceNode, IMetricSource, IDebugPropert
         "Constructs VariableSizedBufferSegment<T, PersistentStore> via MakeGenericType for a runtime element type. Only reached for component types without a "
         + "source-generated schema provider; generated components register an AOT-safe factory via RegisterComponentCollectionFactory<T>().")]
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2071:Target generic argument does not satisfy DynamicallyAccessedMembers",
-        Justification = "Reachable only behind a RuntimeFeature.IsDynamicCodeSupported guard in the sole caller, i.e. never in a trimmed or Native-AOT "
-            + "application — in that configuration the caller throws before reaching here and ILC drops this branch. Annotating the GetOrAdd lambda's "
-            + "parameter is not expressible, and propagating DAM would push a PublicParameterlessConstructor requirement onto every component type for a "
-            + "path that AOT builds never take. #409")]
+        Justification = "Native AOT only uses registered factories. A JIT host loading schemas dynamically must keep the element types and their "
+            + "constructors. The GetOrAdd lambda cannot carry that annotation (#409).")]
     private VariableSizedBufferSegmentBase<PersistentStore> CreateComponentCollectionVsbsReflective(Type itemType, ChangeSet changeSet) =>
         _componentCollectionVSBSByType.GetOrAdd(itemType,
             type =>
