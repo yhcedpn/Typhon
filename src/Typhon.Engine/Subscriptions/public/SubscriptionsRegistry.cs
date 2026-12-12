@@ -51,6 +51,14 @@ public enum MetricKind
 [PublicAPI]
 public sealed class SubscriptionsRegistry
 {
+    /// <summary>
+    /// Registers the layout of an inline UTF-8 text field for Native AOT. The generator does this for concrete
+    /// <c>Event&lt;T&gt;</c> and <c>Command&lt;T&gt;</c> calls. Call it before starting a host that registers messages indirectly.
+    /// </summary>
+    /// <typeparam name="T">The inline text struct, with a leading ushort length and a fixed byte buffer.</typeparam>
+    public static void RegisterInlineText<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] T>() where T : unmanaged, IInlineUtf8Text =>
+        MessageText.Register<T>();
+
     private readonly List<ArchetypeProjection> _archetypes = [];
     private readonly List<ProfileDeclaration> _profiles = [];
     private readonly List<string> _realmKinds = [];

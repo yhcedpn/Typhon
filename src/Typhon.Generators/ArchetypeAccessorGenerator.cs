@@ -69,21 +69,43 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
             }
         ).Where(static s => s != null).Collect();
 
+        // The linker follows the fields on a registered type, but not those on each field's type. Collect the
+        // nested structs inspected by schema validation and by the event / command binders (#409).
+        var nestedComponents = context.SyntaxProvider.ForAttributeWithMetadataName(
+            ComponentAttributeFqn,
+            static (node, _) => node is StructDeclarationSyntax,
+            static (ctx, ct) => NestedFields((INamedTypeSymbol)ctx.TargetSymbol, ctx.SemanticModel.Compilation, ct));
+        var messages = context.SyntaxProvider.CreateSyntaxProvider(
+            static (node, _) => node is GenericNameSyntax { Identifier.ValueText: "Event" or "Command", Arity: 1 },
+            static (ctx, ct) =>
+            {
+                if (ctx.SemanticModel.GetSymbolInfo(ctx.Node, ct).Symbol is not IMethodSymbol method
+                    || method.ContainingType?.ToDisplayString() != "Typhon.Engine.SubscriptionsRegistry"
+                    || method.TypeArguments[0] is not INamedTypeSymbol message)
+                {
+                    return ImmutableArray<(string Name, bool Text)>.Empty;
+                }
+                return NestedFields(message, ctx.SemanticModel.Compilation, ct);
+            });
+        var nested = nestedComponents.Collect().Combine(messages.Where(static fields => !fields.IsEmpty).Collect());
+
         // (assembly name, whether Typhon.Engine is referenced by this compilation). The engine-typed ComponentCollection<T> factory can only be emitted when the
         // engine is reachable (directly or transitively); a schema-only assembly (references just Typhon.Schema.Definition) registers component specs via the
         // contract-level GeneratedSchemaRegistry and lets collection backing-stores fall back to the runtime reflective path.
         var asmInfo = context.CompilationProvider.Select(static (c, _) =>
             (Name: c.AssemblyName, HasEngine: c.GetTypeByMetadataName("Typhon.Engine.DatabaseEngine") != null));
 
-        context.RegisterSourceOutput(componentPipeline.Combine(archetypePipeline).Combine(asmInfo), static (spc, pair) =>
+        context.RegisterSourceOutput(componentPipeline.Combine(archetypePipeline).Combine(asmInfo).Combine(nested), static (spc, pair) =>
         {
-            var ((components, archetypes), info) = pair;
-            if (components.IsDefaultOrEmpty && archetypes.IsDefaultOrEmpty)
+            var (((components, archetypes), info), (componentFields, messageFields)) = pair;
+            var dependencies = componentFields.Concat(messageFields).SelectMany(static fields => fields)
+                .Distinct().OrderBy(static field => field.Name, StringComparer.Ordinal).ToArray();
+            if (components.IsDefaultOrEmpty && archetypes.IsDefaultOrEmpty && dependencies.Length == 0)
             {
                 return;
             }
 
-            spc.AddSource("__TyphonRegistry.g.cs", EmitRegistrar(components, archetypes, info.Name, info.HasEngine));
+            spc.AddSource("__TyphonRegistry.g.cs", EmitRegistrar(components, archetypes, info.Name, info.HasEngine, dependencies));
         });
 
         // Cascade-delete graph validation as a BUILD-TIME diagnostic (feature #514, phase 6). Mirrors the runtime ValidateCascadeDfs: a cycle or diamond in the
@@ -724,6 +746,48 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
         return result;
     }
 
+    private static ImmutableArray<(string Name, bool Text)> NestedFields(INamedTypeSymbol root, Compilation compilation, CancellationToken ct)
+    {
+        var result = ImmutableArray.CreateBuilder<(string Name, bool Text)>();
+        var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        Visit(root);
+        return result.ToImmutable();
+
+        // A generic method can declare a message containing Wrapper<T>. T is not in scope in the registrar.
+        static bool CanName(ITypeSymbol type) => type is INamedTypeSymbol named && !named.IsFileLocal
+            && (named.ContainingType == null || CanName(named.ContainingType)) && named.TypeArguments.All(CanName);
+
+        void Visit(INamedTypeSymbol parent)
+        {
+            foreach (var member in parent.GetMembers())
+            {
+                ct.ThrowIfCancellationRequested();
+                if (member is not IFieldSymbol { IsStatic: false, IsFixedSizeBuffer: false, Type: INamedTypeSymbol type })
+                {
+                    continue;
+                }
+
+                if (type is { Name: "ComponentCollection", Arity: 1 } && type.ContainingNamespace.ToDisplayString() == SchemaNs
+                    && type.TypeArguments[0] is INamedTypeSymbol element)
+                {
+                    type = element;
+                }
+
+                if (type.TypeKind != TypeKind.Struct || type.SpecialType != SpecialType.None || type.IsRefLikeType
+                    || !type.IsUnmanagedType || !seen.Add(type) || !CanName(type)
+                    || !compilation.IsSymbolAccessibleWithin(type, compilation.Assembly))
+                {
+                    continue;
+                }
+
+                var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                var text = type.AllInterfaces.Any(static i => i.Name == "IInlineUtf8Text" && i.ContainingNamespace.ToDisplayString() == "Typhon.Protocol");
+                result.Add((name, text));
+                Visit(type);
+            }
+        }
+    }
+
     // Per-assembly reflection-free component registrar (feature #514, phase 5). One [ModuleInitializer] registers every [Component] in the assembly: its
     // ComponentSchemaSpec (pure data, offsets measured once off a stack probe) into the schema-contract-level GeneratedSchemaRegistry, plus — when this
     // compilation references the engine — each ComponentCollection<T> AOT-safe factory. Runs once at assembly load, before any DatabaseEngine reads the registry
@@ -732,7 +796,8 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
     // The spec registration targets Typhon.Schema.Definition (which every schema assembly references) rather than the engine, so schema-only assemblies register
     // too. The collection factory is engine-typed, so it is emitted only when the engine is reachable; otherwise the backing store uses the runtime reflective
     // fallback for that element type.
-    private static string EmitRegistrar(ImmutableArray<ComponentGenModel> models, ImmutableArray<string> archetypeFqns, string assemblyName, bool hasEngine)
+    private static string EmitRegistrar(ImmutableArray<ComponentGenModel> models, ImmutableArray<string> archetypeFqns,
+        string assemblyName, bool hasEngine, (string Name, bool Text)[] dependencies)
     {
         // Deterministic output: sort by fully-qualified name so the emitted registrar is byte-stable regardless of the collection order.
         var sorted = models.ToArray();
@@ -752,9 +817,25 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
         sb.Append("    internal static class __TyphonRegistry_").AppendLine(SanitizeIdentifier(assemblyName));
         sb.AppendLine("    {");
         sb.AppendLine("        /// <summary>Source-generated reflection-free component + archetype registration (feature #514). Runs once at assembly load.</summary>");
+        foreach (var (name, _) in dependencies)
+        {
+            sb.Append("        [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicFields | ")
+              .Append("global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicFields, typeof(").Append(name).AppendLine("))]");
+        }
         sb.AppendLine("        [global::System.Runtime.CompilerServices.ModuleInitializer]");
         sb.AppendLine("        internal static void Register()");
         sb.AppendLine("        {");
+
+        if (hasEngine)
+        {
+            foreach (var (name, text) in dependencies)
+            {
+                if (text && name != "global::Typhon.Protocol.Utf8Text64" && name != "global::Typhon.Protocol.Utf8Text256")
+                {
+                    sb.Append("            global::Typhon.Engine.SubscriptionsRegistry.RegisterInlineText<").Append(name).AppendLine(">();");
+                }
+            }
+        }
 
         foreach (var model in sorted)
         {
