@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Typhon.Protocol;
+using Typhon.Schema.Definition;
 
 namespace Typhon.Engine.Internals;
 
@@ -630,7 +631,7 @@ internal sealed class EventHub
         }
 
         // Fields are read by their marshalled offsets from the struct's managed bytes: the two layouts must be one, which a bool or a char anywhere breaks.
-        if (marshalled != declaration.PayloadSize || !IsBlittable(type))
+        if (marshalled != declaration.PayloadSize || !(declaration.IsBlittable ?? IsBlittable(type)))
         {
             throw new InvalidOperationException(
                 $"Event '{declaration.Name}': '{type.Name}' is not blittable (a bool, a char, or a type with automatic layout), so its fields cannot be read " +
@@ -664,11 +665,9 @@ internal sealed class EventHub
     /// <summary>The most bytes an event's leading bit pack may take.</summary>
     public const int MaxPackBytes = 64;
 
-    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2072",
-        Justification = "Event<T> preserves the top-level fields. Nested message structs must retain their fields for binding and layout validation.")]
-    private static bool IsBlittable([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields)] Type type)
+    private static bool IsBlittable(Type type)
     {
-        foreach (var f in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+        foreach (var f in LayoutDivergence.InstanceFields(type))
         {
             var t = f.FieldType.IsEnum ? Enum.GetUnderlyingType(f.FieldType) : f.FieldType;
             if (t == typeof(bool) || t == typeof(char) || (t.IsValueType && !t.IsPrimitive && !IsBlittable(t)))

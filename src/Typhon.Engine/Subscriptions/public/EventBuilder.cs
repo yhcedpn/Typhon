@@ -272,6 +272,8 @@ public sealed class EventDeclaration
     /// <summary>The fields the event's attributes declare (<see cref="IReplicatedMessage"/>), or <see langword="null"/>.</summary>
     internal MessageFieldDeclaration[] Attributed { get; }
 
+    internal bool? IsBlittable { get; init; }
+
     /// <summary>The event struct's size in memory, which an emission copies.</summary>
     internal int PayloadSize { get; }
 

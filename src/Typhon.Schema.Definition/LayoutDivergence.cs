@@ -55,7 +55,10 @@ public static class LayoutDivergence
     public static bool Detect(Type type, out string path, out string kind) => Detect(type, marshalsCharAsTwoBytes: false, 0, out path, out kind);
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "Only used for reflection-based schemas. The caller must preserve fields of nested value types, including nonpublic fields.")]
+        Justification = "Fallback for layouts the generator could not inspect. The registrar preserves accessible nested structs. "
+            + "A host declaring types indirectly must preserve their instance fields, including non-public ones.")]
+    internal static FieldInfo[] InstanceFields(Type type) => type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+
     private static bool Detect(Type type, bool marshalsCharAsTwoBytes, int depth, out string path, out string kind)
     {
         path = null;
@@ -106,7 +109,7 @@ public static class LayoutDivergence
             return true;
         }
 
-        foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+        foreach (var field in InstanceFields(type))
         {
             // [MarshalAs] hands the marshalled width to the author; modelling every UnmanagedType is not something to guess at, and second-guessing a
             // deliberate annotation is worse than trusting it.

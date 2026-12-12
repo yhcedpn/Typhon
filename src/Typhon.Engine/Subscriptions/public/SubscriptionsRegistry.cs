@@ -7,6 +7,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Typhon.Protocol;
+using Typhon.Schema.Definition;
 
 namespace Typhon.Engine;
 
@@ -294,7 +295,10 @@ public sealed class SubscriptionsRegistry
         }
 
         var declaration = new EventDeclaration(typeof(T), static () => Marshal.SizeOf<T>(),
-            static field => (int)Marshal.OffsetOf<T>(field), _events.Count, System.Runtime.CompilerServices.Unsafe.SizeOf<T>(), AttributedFieldsOf<T>());
+            static field => (int)Marshal.OffsetOf<T>(field), _events.Count, System.Runtime.CompilerServices.Unsafe.SizeOf<T>(), AttributedFieldsOf<T>())
+        {
+            IsBlittable = GeneratedSchemaRegistry.EventLayout<T>.IsBlittable
+        };
         configure(new EventBuilder<T>(declaration));
 
         // Here, and not at Start: a field defaults to its raw type, and the types that have no default — a 64-bit integer, a double — can only be answered by

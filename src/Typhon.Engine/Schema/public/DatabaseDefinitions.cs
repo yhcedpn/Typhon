@@ -319,8 +319,7 @@ public class DatabaseDefinitions
 
         if ((fieldType == FieldType.Collection || fieldType == FieldType.Component) && f.DotNetType != null)
         {
-            var nested = fieldType == FieldType.Collection ? f.DotNetType.GenericTypeArguments[0] : f.DotNetType;
-            if (HoldsText(nested, 0))
+            if (f.ContainsText ?? HoldsText(fieldType == FieldType.Collection ? f.DotNetType.GenericTypeArguments[0] : f.DotNetType, 0))
             {
                 var what = fieldType == FieldType.Collection ? "collection whose element" : "nested component that";
                 throw new InvalidOperationException($"{where} is a {what} holds a String1024. A String1024 can only be a field of the component itself, "
@@ -329,8 +328,6 @@ public class DatabaseDefinitions
         }
     }
 
-    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "Generated field and collection registrations retain nested field metadata. Reflection-only schemas must retain it explicitly.")]
     private static bool HoldsText(Type t, int depth)
     {
         if (t == typeof(String1024))
@@ -343,7 +340,7 @@ public class DatabaseDefinitions
             return false;
         }
 
-        foreach (var fi in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        foreach (var fi in LayoutDivergence.InstanceFields(t))
         {
             if (HoldsText(fi.FieldType, depth + 1))
             {

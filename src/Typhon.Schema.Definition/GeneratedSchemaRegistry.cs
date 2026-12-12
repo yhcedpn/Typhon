@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 namespace Typhon.Schema.Definition;
 
 /// <summary>
-/// Process-global sink for source-generated component schemas (feature #514). Each schema assembly's generated <c>[ModuleInitializer]</c> calls
+/// Process-global sink for source-generated component schemas (feature #514) and event layouts. Each schema assembly's generated <c>[ModuleInitializer]</c> calls
 /// <see cref="RegisterComponent"/> exactly once at assembly load; the engine reads specs via <see cref="TryGetComponentSpec"/> when building component
 /// definitions — so the schema build is reflection-free without the component implementing an interface (hence without the component needing to be <c>partial</c>).
 /// </summary>
@@ -19,6 +19,16 @@ namespace Typhon.Schema.Definition;
 [PublicAPI]
 public static class GeneratedSchemaRegistry
 {
+    /// <summary>Records the result of the event field walk. Called by the generated module initializer only.</summary>
+    /// <typeparam name="T">The declared event struct.</typeparam>
+    /// <param name="isBlittable">Whether the struct and all its fields pass the event layout check.</param>
+    public static void RegisterEventLayout<T>(bool isBlittable) where T : unmanaged => EventLayout<T>.IsBlittable = isBlittable;
+
+    internal static class EventLayout<T>
+    {
+        internal static bool? IsBlittable;
+    }
+
     // Boxes the readonly-struct spec so it can live in the reference-typed table.
     private sealed class SpecHolder
     {

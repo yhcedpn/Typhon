@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -83,11 +84,20 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
                     || method.ContainingType?.ToDisplayString() != "Typhon.Engine.SubscriptionsRegistry"
                     || method.TypeArguments[0] is not INamedTypeSymbol message)
                 {
-                    return ImmutableArray<(string Name, bool Text)>.Empty;
+                    return default;
                 }
-                return NestedFields(message, ctx.SemanticModel.Compilation, ct);
+                var compilation = ctx.SemanticModel.Compilation;
+                var fields = NestedFields(message, compilation, ct);
+                (string Name, bool IsBlittable) layout = default;
+                if (method.Name == "Event" && message.IsUnmanagedType && CanName(message)
+                    && compilation.IsSymbolAccessibleWithin(message, compilation.Assembly)
+                    && HasLayoutIssue(message, LayoutCheck.Event, 0) is bool invalid)
+                {
+                    layout = (message.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), !invalid);
+                }
+                return (Fields: fields, Event: layout);
             });
-        var nested = nestedComponents.Collect().Combine(messages.Where(static fields => !fields.IsEmpty).Collect());
+        var nested = nestedComponents.Collect().Combine(messages.Where(static m => !m.Fields.IsDefaultOrEmpty || m.Event.Name != null).Collect());
 
         // (assembly name, whether Typhon.Engine is referenced by this compilation). The engine-typed ComponentCollection<T> factory can only be emitted when the
         // engine is reachable (directly or transitively); a schema-only assembly (references just Typhon.Schema.Definition) registers component specs via the
@@ -98,14 +108,16 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(componentPipeline.Combine(archetypePipeline).Combine(asmInfo).Combine(nested), static (spc, pair) =>
         {
             var (((components, archetypes), info), (componentFields, messageFields)) = pair;
-            var dependencies = componentFields.Concat(messageFields).SelectMany(static fields => fields)
+            var dependencies = componentFields.Concat(messageFields.Select(static m => m.Fields)).SelectMany(static fields => fields)
                 .Distinct().OrderBy(static field => field.Name, StringComparer.Ordinal).ToArray();
-            if (components.IsDefaultOrEmpty && archetypes.IsDefaultOrEmpty && dependencies.Length == 0)
+            var events = messageFields.Select(static m => m.Event).Where(static e => e.Name != null)
+                .Distinct().OrderBy(static e => e.Name, StringComparer.Ordinal).ToArray();
+            if (components.IsDefaultOrEmpty && archetypes.IsDefaultOrEmpty && dependencies.Length == 0 && events.Length == 0)
             {
                 return;
             }
 
-            spc.AddSource("__TyphonRegistry.g.cs", EmitRegistrar(components, archetypes, info.Name, info.HasEngine, dependencies));
+            spc.AddSource("__TyphonRegistry.g.cs", EmitRegistrar(components, archetypes, info.Name, info.HasEngine, dependencies, events));
         });
 
         // Cascade-delete graph validation as a BUILD-TIME diagnostic (feature #514, phase 6). Mirrors the runtime ValidateCascadeDfs: a cycle or diamond in the
@@ -594,6 +606,7 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
                 }
             }
 
+            bool? containsText = null;
             // ComponentCollection<T> field → record its element type so the generated provider can register an AOT-safe backing-store factory (B2, #409).
             if (field.Type is INamedTypeSymbol collType
                 && collType.Name == "ComponentCollection"
@@ -601,6 +614,12 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
                 && collType.ContainingNamespace?.ToDisplayString() == SchemaNs)
             {
                 collectionElementFqns.Add(collType.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+                containsText = HasLayoutIssue(collType.TypeArguments[0], LayoutCheck.NestedText, 0);
+            }
+            else if (field.Type.TypeKind == TypeKind.Struct && field.Type.SpecialType == SpecialType.None
+                && field.Type.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == ComponentAttributeFqn))
+            {
+                containsText = HasLayoutIssue(field.Type, LayoutCheck.NestedText, 0);
             }
 
             fields.Add(new ComponentFieldGenModel(
@@ -618,7 +637,8 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
                 spatialModeCast: spatialModeCast,
                 spatialCategory: spatialCategory,
                 isRealmKey: isRealmKey,
-                indexSparse: indexSparse));
+                indexSparse: indexSparse,
+                containsText: containsText));
         }
 
         if (fields.Count == 0)
@@ -746,16 +766,57 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
         return result;
     }
 
+    private enum LayoutCheck { NestedText, Event }
+
+    // Mirror DatabaseDefinitions.HoldsText and EventHub.IsBlittable, including private and unannotated fields.
+    // Reference assemblies can omit private fields. Leave incomplete layouts to the runtime.
+    private static bool? HasLayoutIssue(ITypeSymbol type, LayoutCheck check, int depth)
+    {
+        if (check == LayoutCheck.NestedText && type.Name == "String1024" && type.ContainingNamespace?.ToDisplayString() == SchemaNs)
+        {
+            return true;
+        }
+        if (type.TypeKind == TypeKind.Enum || type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_UInt64
+            or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_IntPtr or SpecialType.System_UIntPtr)
+        {
+            return check == LayoutCheck.Event && type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char;
+        }
+        if (depth > 8 || type is not INamedTypeSymbol { TypeKind: TypeKind.Struct } nested || nested.DeclaringSyntaxReferences.IsEmpty)
+        {
+            return null;
+        }
+        if (check == LayoutCheck.Event && nested.GetAttributes().Any(static a =>
+            a.AttributeClass?.ToDisplayString() == "System.Runtime.InteropServices.StructLayoutAttribute"
+            && a.ConstructorArguments.Length == 1
+            && Convert.ToInt32(a.ConstructorArguments[0].Value, System.Globalization.CultureInfo.InvariantCulture) == (int)LayoutKind.Auto))
+        {
+            return true;
+        }
+
+        foreach (var member in nested.GetMembers())
+        {
+            if (member is IFieldSymbol { IsStatic: false } field)
+            {
+                var result = HasLayoutIssue(field.Type, check, depth + 1);
+                if (result != false)
+                {
+                    return result;
+                }
+            }
+        }
+        return false;
+    }
+
+    // A generic method can declare a message containing Wrapper<T>. T is not in scope in the registrar.
+    private static bool CanName(ITypeSymbol type) => type is INamedTypeSymbol named && !named.IsFileLocal
+        && (named.ContainingType == null || CanName(named.ContainingType)) && named.TypeArguments.All(CanName);
+
     private static ImmutableArray<(string Name, bool Text)> NestedFields(INamedTypeSymbol root, Compilation compilation, CancellationToken ct)
     {
         var result = ImmutableArray.CreateBuilder<(string Name, bool Text)>();
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
         Visit(root);
         return result.ToImmutable();
-
-        // A generic method can declare a message containing Wrapper<T>. T is not in scope in the registrar.
-        static bool CanName(ITypeSymbol type) => type is INamedTypeSymbol named && !named.IsFileLocal
-            && (named.ContainingType == null || CanName(named.ContainingType)) && named.TypeArguments.All(CanName);
 
         void Visit(INamedTypeSymbol parent)
         {
@@ -797,7 +858,7 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
     // too. The collection factory is engine-typed, so it is emitted only when the engine is reachable; otherwise the backing store uses the runtime reflective
     // fallback for that element type.
     private static string EmitRegistrar(ImmutableArray<ComponentGenModel> models, ImmutableArray<string> archetypeFqns,
-        string assemblyName, bool hasEngine, (string Name, bool Text)[] dependencies)
+        string assemblyName, bool hasEngine, (string Name, bool Text)[] dependencies, (string Name, bool IsBlittable)[] events)
     {
         // Deterministic output: sort by fully-qualified name so the emitted registrar is byte-stable regardless of the collection order.
         var sorted = models.ToArray();
@@ -828,6 +889,11 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
 
         if (hasEngine)
         {
+            foreach (var (name, isBlittable) in events)
+            {
+                sb.Append("            global::Typhon.Schema.Definition.GeneratedSchemaRegistry.RegisterEventLayout<").Append(name)
+                  .AppendLine(isBlittable ? ">(true);" : ">(false);");
+            }
             foreach (var (name, text) in dependencies)
             {
                 if (text && name != "global::Typhon.Protocol.Utf8Text64" && name != "global::Typhon.Protocol.Utf8Text256")
@@ -957,7 +1023,12 @@ public partial class ArchetypeAccessorGenerator : IIncrementalGenerator
                 }
             }
 
-            sb.AppendLine("),");
+            sb.Append(")");
+            if (f.ContainsText.HasValue)
+            {
+                sb.Append(f.ContainsText.Value ? " { ContainsText = true }" : " { ContainsText = false }");
+            }
+            sb.AppendLine(",");
         }
 
         sb.Append(fi).Append("}");
@@ -1618,10 +1689,11 @@ internal sealed class ComponentFieldGenModel : IEquatable<ComponentFieldGenModel
     public string SpatialCategory { get; }
     public bool IsRealmKey { get; }
     public bool IndexSparse { get; }
+    public bool? ContainsText { get; }
 
     public ComponentFieldGenModel(string memberName, string schemaName, string fieldTypeFqn, string previousName, int? explicitFieldId,
         bool hasIndex, bool indexAllowMultiple, bool isForeignKey, string foreignKeyTargetFqn, bool hasSpatialIndex,
-        string spatialCellSize, string spatialModeCast, string spatialCategory, bool isRealmKey = false, bool indexSparse = false)
+        string spatialCellSize, string spatialModeCast, string spatialCategory, bool isRealmKey = false, bool indexSparse = false, bool? containsText = null)
     {
         MemberName = memberName;
         SchemaName = schemaName;
@@ -1638,6 +1710,7 @@ internal sealed class ComponentFieldGenModel : IEquatable<ComponentFieldGenModel
         SpatialCategory = spatialCategory;
         IsRealmKey = isRealmKey;
         IndexSparse = indexSparse;
+        ContainsText = containsText;
     }
 
     public bool Equals(ComponentFieldGenModel other)
@@ -1654,6 +1727,7 @@ internal sealed class ComponentFieldGenModel : IEquatable<ComponentFieldGenModel
             && ExplicitFieldId == other.ExplicitFieldId
             && HasIndex == other.HasIndex
             && IndexAllowMultiple == other.IndexAllowMultiple
+            && ContainsText == other.ContainsText
             && IndexSparse == other.IndexSparse
             && IsForeignKey == other.IsForeignKey
             && ForeignKeyTargetFqn == other.ForeignKeyTargetFqn
